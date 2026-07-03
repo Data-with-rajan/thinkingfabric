@@ -45,6 +45,29 @@ def test_search_no_match(registry_dir):
     assert "no capability matching" in result.output
 
 
+def test_search_with_match_renders_profile(populated_registry):
+    """The only prior `search` test was the no-match branch — this one was
+    never actually exercised, found via a coverage check."""
+    result = _run(["search", "time.convert", "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    assert "Capability Profile" in result.output
+    assert "time.convert" in result.output
+
+
+def test_list_empty_registry_shows_message(registry_dir):
+    result = _run(["list", "--registry-dir", str(registry_dir)])
+    assert result.exit_code == 0
+    assert "empty registry" in result.output
+
+
+def test_plan_success_without_json_prints_reason(populated_registry):
+    """test_plan_json_output only covers the --json branch — the plain-text
+    success branch (the green "selected ..." line) was never hit before."""
+    result = _run(["plan", "time.convert", "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    assert "selected time.convert" in result.output
+
+
 def test_plan_json_output(populated_registry):
     result = _run(["plan", "time.convert", "--json", "--registry-dir", str(populated_registry)])
     assert result.exit_code == 0

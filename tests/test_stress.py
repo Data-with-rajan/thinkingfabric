@@ -233,13 +233,26 @@ def test_registry_search_with_pathological_query_strings(populated_registry):
         assert isinstance(result, list)
 
 
-def test_cli_rejects_arg_without_equals_sign():
+def test_cli_rejects_arg_without_equals_sign(populated_registry):
+    """This test used to invoke `tf run` without --registry-dir, meaning it
+    hit the caller's real default registry (~/.thinkingfabric/registry) — a
+    test-isolation bug — and, since that directory doesn't exist for a fresh
+    checkout, the Planner found no candidate and exited 1 *for that reason*,
+    never actually reaching the bad-`--arg`-format code path it claimed to
+    test at all. Coverage caught it: _parse_kv_args showed 0% hit despite
+    this test passing. Fixed by using a registry that actually has
+    time.convert published, so the command gets far enough to hit the real
+    `click.BadParameter` it's supposed to verify."""
     from click.testing import CliRunner
 
     from thinkingfabric.cli import main
 
-    result = CliRunner().invoke(main, ["run", "time.convert", "--arg", "no-equals-sign-here"])
+    result = CliRunner().invoke(
+        main,
+        ["run", "time.convert", "--arg", "no-equals-sign-here", "--registry-dir", str(populated_registry)],
+    )
     assert result.exit_code != 0
+    assert "expected key=value" in result.output
 
 
 @pytest.mark.network
