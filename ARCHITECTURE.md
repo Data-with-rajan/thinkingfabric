@@ -129,17 +129,20 @@ Enterprise → Private Registry → Governance → Deploy Runtime → Policies �
 
 ## Building Blocks
 
-- **Intelligence Assets** — the universal distributable unit (Packages, Knowledge Packs, Policy Packs, Memory Packs, Connectors, Validators, Templates).
-- **Capability Contract** — what an asset can do, inputs, outputs, constraints, quality guarantees, dependencies. Schema: [`SPEC/capability.schema.json`](SPEC/capability.schema.json).
-- **Capability Profile** — the human-readable "nutrition label" rendering of a Capability Contract.
-- **Execution Contract** — desired outcome, selected capabilities, runtime requirements, policies, budget, validation rules.
-- **Planner** — converts intent into execution plans.
-- **Execution Engine** — orchestrates scheduling, dependencies, parallelism, recovery, checkpointing.
-- **Execution Trace** — the recorded sequence of Planner decisions and validation outcomes behind every result.
-- **Runtime Kernel** — executes assets safely: isolation, memory injection, knowledge loading, policy enforcement, tool execution.
-- **Capability Graph** — the semantic discovery/composition layer (see above).
-- **Intelligence Fabric** — federates registries, trust, discovery, and synchronization across independent implementations (see above).
-- **Trust Framework** — computes a Trust Score from security, benchmarks, runtime history, certifications, publisher reputation (see above).
+Marked against what actually exists in `src/thinkingfabric/` today — see README.md "What's real vs. not yet" for the full accounting. This list mixes built and conceptual items; previously nothing here distinguished them, which was a real documentation gap, not just an oversight.
+
+- ✅ **Capability Contract** — `schema.py` + [`SPEC/capability.schema.json`](SPEC/capability.schema.json). Real, validated, tested.
+- ✅ **Capability Profile** — `profile.py`. Real, rendered by `tf inspect`/`tf search`.
+- ✅ **Planner** — `planner.py`. Real: ranks candidates by computed trust/cost, produces an `ExecutionTrace`.
+- ✅ **Execution Trace** — `planner.py::ExecutionTrace`. Real, not just a concept — every `tf plan`/`tf run` call produces one.
+- ✅ **Runtime Kernel** — `runtime.py`: `ProtocolAdapter` + `McpStdioAdapter` + `A2aAdapter`. Real, least-privilege, timeout-bounded.
+- ✅ **Trust Framework** — `trust.py`. Real: security review, publisher-verified, benchmarks, signature validity, and (once a capability has run) real execution history — not the popularity-based trust this framework explicitly rejects.
+- ⚠️ **Intelligence Assets** — the *shape* (a Capability Contract file) is real; the broader taxonomy (Knowledge Packs, Policy Packs, Memory Packs, Connectors, Validators, Templates as distinct asset *types*) is conceptual only — only the Capability Contract type exists in code.
+- ⚠️ **Execution Engine** — what's real is direct execution via a `ProtocolAdapter` (single call, or `execute_batch` for repeated calls to one contract). The elaborate version described here — DAG scheduling, parallel task graphs, checkpointing, retry policies — is **not implemented**; there is no execution graph or scheduler.
+- ⚠️ **Execution Contract** — as its own distinct, persisted object (outcome + capabilities + policies + budget) — **not implemented**. What exists informally: the CLI's `--max-cost`/`--min-trust` flags and the arguments dict passed to `execute()`.
+- ❌ **Capability Graph** — **not implemented**. What exists instead: simple dot-hierarchy string-prefix matching in `registry.py` (`github.search` matches `github.search.code`) — real, tested, but not a graph; no relationships (depends-on, specializes, composes), no traversal, no similarity scoring.
+- ❌ **Intelligence Fabric** — **not implemented**. No federation protocol, no multi-registry synchronization; today's registry is a single local directory. Documented as Phase 2 in ROADMAP.md.
+- ❌ **Marketplace / Enterprise Governance / Billing** (Enterprise Journey above) — **not implemented**. No code exists for any of these; Phase 3/4 in ROADMAP.md.
 
 ## Reference Example
 
