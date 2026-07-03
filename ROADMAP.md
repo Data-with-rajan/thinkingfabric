@@ -10,7 +10,10 @@
 - [x] Local runtime — real MCP stdio execution via the official `mcp` SDK (`src/thinkingfabric/runtime.py`)
 - [x] Planner — trust/cost ranking + Execution Trace (`src/thinkingfabric/planner.py`)
 - [x] Registry — local file-based (`src/thinkingfabric/registry.py`)
-- [ ] Signing — not yet implemented, see README "What's real vs. not yet"
+- [x] Signing — real Ed25519 (`tf keygen`/`tf sign`/`tf verify`, `src/thinkingfabric/signing.py`), wired into the computed Trust Score
+- [x] Runtime-history-based trust — real execution log (`src/thinkingfabric/history.py`) replacing the old neutral placeholder
+- [x] A2A protocol adapter — real, using the official `a2a-sdk` (`src/thinkingfabric/runtime.py::A2aAdapter`), tested against a real agent (`tests/fixtures/reverse_text_agent.py`) since no generic reference A2A agent exists to point at
+- [x] Connection reuse for repeated calls — `tf benchmark` reuses one connection across its N runs instead of spawning fresh each time (`runtime.execute_batch`)
 - [ ] Publishing real contracts for popular public MCP servers (only the local `github-search-code` example exists so far — it's not yet published anywhere)
 
 **Go-to-market:** contribute Capability Contracts for the 20 most-installed public MCP servers first, rather than waiting for organic adoption — see [`EXAMPLES/github-search-code.capability.yaml`](EXAMPLES/github-search-code.capability.yaml). This is the next concrete step — the reference implementation is ready to receive them.

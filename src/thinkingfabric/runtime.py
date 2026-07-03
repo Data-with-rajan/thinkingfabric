@@ -17,11 +17,22 @@ Security:
     format whose whole point is running contracts other people published.
   - Every execution is bounded by a timeout (default 30s) so a hung or
     malicious server can't block the runtime indefinitely.
+
+Performance:
+  - `execute()` still spawns one fresh subprocess per call — the right
+    default for isolation between unrelated invocations.
+  - `execute_batch()` reuses a single live connection across N calls to the
+    *same* contract, for callers (like `tf benchmark`) that need many calls
+    in a row and don't need isolation between them. `ProtocolAdapter`
+    provides a default sequential-`execute()` fallback so adapters that
+    can't meaningfully share a connection (or haven't implemented it yet)
+    still work correctly, just without the reuse benefit.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 from abc import ABC, abstractmethod
@@ -84,12 +95,22 @@ class ProtocolAdapter(ABC):
     async def execute(self, contract: dict, arguments: dict, timeout_s: float) -> ExecutionResult:
         raise NotImplementedError
 
+    async def execute_batch(
+        self, contract: dict, arguments_list: list[dict], timeout_s: float
+    ) -> list[ExecutionResult]:
+        """Default: no connection reuse, just call execute() N times. Adapters
+        that can share one live connection across calls (McpStdioAdapter)
+        override this for real; others still work correctly through this
+        fallback, just without the reuse benefit."""
+        return [await self.execute(contract, arguments, timeout_s) for arguments in arguments_list]
+
 
 class McpStdioAdapter(ProtocolAdapter):
     """Executes a contract's wrapped tool over real MCP stdio JSON-RPC, using
     the official `mcp` SDK."""
 
-    async def execute(self, contract: dict, arguments: dict, timeout_s: float) -> ExecutionResult:
+    @staticmethod
+    def _require_launch(contract: dict) -> tuple[dict, str]:
         wraps = contract["wraps"]
         launch = wraps.get("launch")
         tool_name = wraps.get("tool_name")
@@ -100,35 +121,21 @@ class McpStdioAdapter(ProtocolAdapter):
             )
         if not tool_name:
             raise RuntimeError_(f"{contract.get('id')} has no wraps.tool_name — don't know which tool to call")
+        return wraps, tool_name
 
-        params = StdioServerParameters(
-            command=launch["command"],
-            args=launch["args"],
-            env=_least_privilege_env(wraps),
-        )
-
+    @staticmethod
+    async def _call_once(
+        session: ClientSession, contract: dict, tool_name: str, arguments: dict, timeout_s: float
+    ) -> ExecutionResult:
+        """One tool call over an already-open, already-initialized session."""
         result = None
         error_message = None
 
         async def _run() -> None:
-            # Caught *inside* the coroutine passed to asyncio.wait_for, not
-            # around it — Python disallows mixing a plain `except` (needed
-            # for the outer TimeoutError) with `except*` in the same try
-            # statement. `except* Exception`, not just `except* McpError`:
-            # a transient real failure surfaced during testing where the
-            # wrapped process's stdout pipe broke (anyio.BrokenResourceError)
-            # with no McpError involved at all — that's still a legitimate
-            # "this execution failed" outcome, not something that should
-            # crash the caller with a raw ExceptionGroup. `Exception` (not
-            # `BaseException`) is deliberate: it excludes asyncio.CancelledError,
-            # so the timeout mechanism below still works — cancellation must
-            # propagate, not get swallowed here.
+            # See module docstring / historical note below on except* Exception.
             nonlocal result, error_message
             try:
-                async with stdio_client(params) as (read, write):
-                    async with ClientSession(read, write) as session:
-                        await session.initialize()
-                        result = await session.call_tool(tool_name, arguments=arguments)
+                result = await session.call_tool(tool_name, arguments=arguments)
             except* Exception as eg:
                 error_message = "; ".join(_flatten_exception_messages(eg))
 
@@ -162,9 +169,165 @@ class McpStdioAdapter(ProtocolAdapter):
             is_error=bool(getattr(result, "isError", False)),
         )
 
+    async def execute(self, contract: dict, arguments: dict, timeout_s: float) -> ExecutionResult:
+        results = await self.execute_batch(contract, [arguments], timeout_s)
+        return results[0]
+
+    async def execute_batch(
+        self, contract: dict, arguments_list: list[dict], timeout_s: float
+    ) -> list[ExecutionResult]:
+        """Launch the wrapped server ONCE and reuse that connection for every
+        call in `arguments_list` — the real fix for `tf benchmark`, which
+        previously spawned N fresh subprocesses (dominating measured latency
+        for fast tools far more than the tool itself did)."""
+        wraps, tool_name = self._require_launch(contract)
+        params = StdioServerParameters(
+            command=wraps["launch"]["command"],
+            args=wraps["launch"]["args"],
+            env=_least_privilege_env(wraps),
+        )
+
+        # Two layers of error handling, deliberately: _call_once() already
+        # catches per-call failures (a bad tool argument, an upstream
+        # McpError) and returns a clean ExecutionResult without raising.
+        # This outer layer catches *connection-level* failures — the process
+        # never starting (a bad launch.command — FileNotFoundError), the
+        # handshake failing, or the connection dropping mid-batch — which
+        # happen outside any single _call_once() call. Missing this outer
+        # layer was a real regression: refactoring execute() to share
+        # execute_batch()'s connection setup moved that setup outside the
+        # error boundary, and a bad launch.command started raising a raw,
+        # uncaught FileNotFoundError again instead of a clean is_error
+        # result — caught immediately by the existing stress-test suite.
+        results: list[ExecutionResult] = []
+        error_message = None
+
+        async def _run_all() -> None:
+            # The handshake (session.initialize()) needs its own timeout,
+            # same as every individual call — missing this was a real
+            # regression caught by test_hung_process_times_out_and_leaves_no_orphan:
+            # a fake "server" that never speaks MCP at all hangs forever
+            # inside initialize(), which _call_once()'s per-call timeout
+            # never even gets a chance to bound, since it hasn't been
+            # reached yet.
+            nonlocal error_message
+            try:
+                async with stdio_client(params) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        try:
+                            await asyncio.wait_for(session.initialize(), timeout=timeout_s)
+                        except TimeoutError:
+                            raise RuntimeError_(f"MCP handshake timed out after {timeout_s}s") from None
+                        for arguments in arguments_list:
+                            results.append(await self._call_once(session, contract, tool_name, arguments, timeout_s))
+            except* Exception as eg:
+                error_message = "; ".join(_flatten_exception_messages(eg))
+
+        await _run_all()
+
+        if error_message is not None:
+            # Fill in error results for whichever calls didn't get a chance
+            # to run (e.g. the connection never came up, or dropped partway
+            # through the batch) — every requested call gets a result back.
+            for arguments in arguments_list[len(results):]:
+                results.append(
+                    ExecutionResult(
+                        capability_id=contract["id"],
+                        tool_name=tool_name,
+                        arguments=arguments,
+                        output=error_message,
+                        latency_ms=0.0,
+                        is_error=True,
+                    )
+                )
+        return results
+
+
+class A2aAdapter(ProtocolAdapter):
+    """Executes a contract's wrapped agent over the real A2A protocol, using
+    Google's official `a2a-sdk`.
+
+    Unlike MCP, A2A is a persistent-network-service protocol, not one this
+    Runtime spawns fresh per call — a contract declares `wraps.url` (an
+    already-running agent's base URL), not `wraps.launch`. Input mapping is
+    necessarily different too: A2A agents exchange messages, not typed
+    tool arguments, so `arguments["text"]` is sent as the message text if
+    present, otherwise the whole `arguments` dict is JSON-serialized as the
+    message. The final artifact text from the completed task is returned.
+    """
+
+    async def execute(self, contract: dict, arguments: dict, timeout_s: float) -> ExecutionResult:
+        # Local imports: a2a-sdk is a real, substantial dependency (httpx,
+        # protobuf, ...) only needed if a contract actually wraps `a2a` —
+        # no reason to pay that import cost for the (currently far more
+        # common) mcp-only case.
+        import httpx
+        from a2a.client import A2ACardResolver, ClientConfig, create_client
+        from a2a.helpers import new_text_message
+        from a2a.types.a2a_pb2 import Role, SendMessageRequest
+
+        wraps = contract["wraps"]
+        url = wraps.get("url")
+        if not url:
+            raise RuntimeError_(
+                f"{contract.get('id')} has no wraps.url — a2a capabilities wrap an already-running "
+                "agent's base URL, not a process the Runtime launches (see wraps.launch for that model)"
+            )
+
+        text_input = arguments.get("text") if "text" in arguments else json.dumps(arguments)
+
+        error_message = None
+        final_text = None
+
+        async def _run() -> None:
+            nonlocal error_message, final_text
+            try:
+                async with httpx.AsyncClient() as httpx_client:
+                    resolver = A2ACardResolver(httpx_client=httpx_client, base_url=url)
+                    card = await resolver.get_agent_card()
+                    client = await create_client(agent=card, client_config=ClientConfig(streaming=False))
+                    message = new_text_message(text_input, role=Role.ROLE_USER)
+                    request = SendMessageRequest(message=message)
+                    async for chunk in client.send_message(request):
+                        if chunk.task.artifacts:
+                            parts = chunk.task.artifacts[-1].parts
+                            if parts:
+                                final_text = parts[-1].text
+                    await client.close()
+            except* Exception as eg:
+                error_message = "; ".join(_flatten_exception_messages(eg))
+
+        started = time.perf_counter()
+        try:
+            await asyncio.wait_for(_run(), timeout=timeout_s)
+        except TimeoutError:
+            error_message = f"execution timed out after {timeout_s}s"
+        latency_ms = (time.perf_counter() - started) * 1000
+
+        tool_name = wraps.get("tool_name", "(a2a message)")
+        if error_message is not None:
+            return ExecutionResult(
+                capability_id=contract["id"],
+                tool_name=tool_name,
+                arguments=arguments,
+                output=error_message,
+                latency_ms=latency_ms,
+                is_error=True,
+            )
+
+        return ExecutionResult(
+            capability_id=contract["id"],
+            tool_name=tool_name,
+            arguments=arguments,
+            output=final_text,
+            latency_ms=latency_ms,
+            is_error=final_text is None,
+        )
+
 
 _ADAPTERS: dict[str, ProtocolAdapter] = {
     "mcp": McpStdioAdapter(),
+    "a2a": A2aAdapter(),
 }
 
 
@@ -185,9 +348,23 @@ async def _execute_async(contract: dict, arguments: dict, timeout_s: float) -> E
     return await adapter.execute(contract, arguments, timeout_s)
 
 
+async def _execute_batch_async(contract: dict, arguments_list: list[dict], timeout_s: float) -> list[ExecutionResult]:
+    adapter = _adapter_for(contract)
+    return await adapter.execute_batch(contract, arguments_list, timeout_s)
+
+
 def execute(contract: dict, arguments: dict, timeout_s: float = DEFAULT_TIMEOUT_S) -> ExecutionResult:
     """Synchronous entry point: launches the wrapped MCP server, calls its
     tool once (bounded by timeout_s, default 30s), and shuts it down. One
-    process spawn per call in v0.1 — connection pooling is a Phase 2
-    performance concern, not a Phase 1 one."""
+    process spawn per call — the right default for isolation between
+    unrelated invocations. Use execute_batch() for repeated calls to the
+    same contract that don't need that isolation."""
     return asyncio.run(_execute_async(contract, arguments, timeout_s))
+
+
+def execute_batch(
+    contract: dict, arguments_list: list[dict], timeout_s: float = DEFAULT_TIMEOUT_S
+) -> list[ExecutionResult]:
+    """Synchronous entry point for N calls to the same contract reusing one
+    connection where the adapter supports it (see McpStdioAdapter)."""
+    return asyncio.run(_execute_batch_async(contract, arguments_list, timeout_s))

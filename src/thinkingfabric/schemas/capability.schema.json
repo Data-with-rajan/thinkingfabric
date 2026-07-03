@@ -53,6 +53,10 @@
           "type": "array",
           "items": { "type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$" },
           "description": "Explicit allowlist of environment variable NAMES (never values — those stay in the caller's shell) the runtime is permitted to forward to this specific wrapped process, e.g. [\"GITHUB_PERSONAL_ACCESS_TOKEN\"]. The runtime never forwards the full environment: least privilege by default (Design Principle 6, WHITEPAPER.md §4/§11) — a contract only gets the secrets it explicitly declares needing, not everything in the caller's shell."
+        },
+        "url": {
+          "type": "string",
+          "description": "Base URL of an already-running agent/server this contract wraps — the connection model for protocols like `a2a` where the wrapped thing is a persistent network service, not a process the Runtime spawns per call (contrast with `launch`, used for local stdio MCP servers)."
         }
       },
       "required": ["protocol", "reference"]
@@ -147,6 +151,17 @@
     "license": {
       "type": "string",
       "description": "SPDX license identifier, e.g. MIT"
+    },
+    "signature": {
+      "type": "object",
+      "description": "Ed25519 signature over the contract's canonical content (every field except this one). Proves the contract hasn't been tampered with since signing, and that whoever holds the private key for `public_key` produced it — it does NOT by itself prove `public_key` belongs to the claimed `publisher` (that's a key-discovery/trust-anchor problem for a later phase, same as SSH trust-on-first-use). See `tf keygen` / `tf sign` / `tf verify`.",
+      "properties": {
+        "algorithm": { "type": "string", "enum": ["ed25519"] },
+        "public_key": { "type": "string", "description": "Base64-encoded raw Ed25519 public key" },
+        "value": { "type": "string", "description": "Base64-encoded signature" },
+        "signed_at": { "type": "string", "description": "ISO 8601 UTC timestamp" }
+      },
+      "required": ["algorithm", "public_key", "value", "signed_at"]
     }
   }
 }

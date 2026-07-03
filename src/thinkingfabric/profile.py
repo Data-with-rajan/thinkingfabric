@@ -29,12 +29,12 @@ def _outputs_summary(schema: dict) -> str:
     return ", ".join(parts)
 
 
-def render(contract: dict) -> Table:
+def render(contract: dict, history_success_rate: float | None = None) -> Table:
     """Build a Rich Table matching the whitepaper's Capability Profile card."""
     quality = contract.get("quality", {}) or {}
     economics = contract.get("economics", {}) or {}
     trust_block = contract.get("trust", {}) or {}
-    breakdown = compute_trust(contract)
+    breakdown = compute_trust(contract, history_success_rate=history_success_rate)
 
     cost = economics.get("cost_per_call_usd")
     cost_str = f"${cost:.4f} / call" if cost is not None else economics.get("model", "—")
@@ -69,6 +69,14 @@ def render(contract: dict) -> Table:
     table.add_row("Permissions", ", ".join(contract.get("permissions", [])) or "none")
     table.add_row("License", contract.get("license", "—"))
     table.add_row("Lifecycle", contract.get("lifecycle", "—"))
+
+    if breakdown.signature_component == 1.0:
+        sig_str = "signed & verified"
+    elif breakdown.signature_present:
+        sig_str = "[red]signed but INVALID (tampered or wrong key)[/red]"
+    else:
+        sig_str = "unsigned"
+    table.add_row("Signature", sig_str)
 
     warning = breakdown.divergence_warning()
     if warning:

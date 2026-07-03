@@ -11,6 +11,7 @@ dependencies = [
     "jsonschema>=4.0",
     "rich>=13.0",
     "mcp>=1.0",
+    "cryptography>=42.0",
 ]
 
 # thinkingfabric itself never bundles an MCP server implementation — it wraps
@@ -19,7 +20,16 @@ dependencies = [
 # (github.com/modelcontextprotocol/servers), not anything written for this repo.
 [project.optional-dependencies]
 examples = ["mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1"]
-dev = ["pytest>=8.0", "psutil>=6.0", "ruff>=0.11", "bandit>=1.8", "mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1"]
+# a2a-sdk is only imported lazily inside A2aAdapter — not a base dependency,
+# since most contracts wrap mcp, not a2a. uvicorn runs tests/fixtures'
+# reverse_text_agent.py, the minimal real A2A agent the adapter is tested
+# against (no generic pip-installable reference A2A agent exists, unlike MCP).
+a2a = ["a2a-sdk[http-server]>=1.0", "uvicorn>=0.30"]
+dev = [
+    "pytest>=8.0", "psutil>=6.0", "ruff>=0.11", "bandit>=1.8",
+    "mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1",
+    "a2a-sdk[http-server]>=1.0", "uvicorn>=0.30",
+]
 
 [project.scripts]
 tf = "thinkingfabric.cli:main"
@@ -43,9 +53,11 @@ testpaths = ["tests"]
 # include real-network tests:              pytest -m network
 # include scale/concurrency/adversarial:   pytest -m stress
 # include security hardening (spawns real subprocesses, ~10-20s): pytest -m security
-addopts = "-m 'not network and not stress and not security'"
+# include real A2A adapter tests (needs a2a-sdk/uvicorn, slow subprocess startup): pytest -m a2a
+addopts = "-m 'not network and not stress and not security and not a2a'"
 markers = [
     "network: test requires real outbound internet access",
     "stress: heavier scale/concurrency/adversarial-input test, run explicitly",
     "security: security hardening regression test, run explicitly",
+    "a2a: real A2A adapter test against a local fixture agent, run explicitly (needs a2a-sdk/uvicorn)",
 ]

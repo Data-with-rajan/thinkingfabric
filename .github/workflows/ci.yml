@@ -57,6 +57,20 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest -m network -v
 
+  test-a2a:
+    runs-on: ubuntu-latest
+    # New (first CI run), and startup timing for the real fixture agent
+    # subprocess was observed to vary a lot under load locally (3s-28s) —
+    # non-blocking until this has proven stable across several CI runs.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[dev]"
+      - run: pytest -m a2a -v
+
   build:
     runs-on: ubuntu-latest
     steps:

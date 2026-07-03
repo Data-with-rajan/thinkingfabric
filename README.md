@@ -54,29 +54,41 @@ tf run time.convert --arg source_timezone=UTC --arg time=09:00 --arg target_time
 tf benchmark time.convert --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=UTC --runs 5
 ```
 
-For the full test suite (including `psutil`, `ruff`, `bandit`): `pip install -e ".[dev]"`, then `pytest` (fast default), `pytest -m stress`, `pytest -m security`, `pytest -m network` (needs internet).
+For the full test suite (including `psutil`, `ruff`, `bandit`): `pip install -e ".[dev]"`, then `pytest` (fast default), `pytest -m stress`, `pytest -m security`, `pytest -m network` (needs internet), `pytest -m a2a` (needs `a2a-sdk`/`uvicorn`, starts a real local test agent).
+
+### Signing
+
+```bash
+tf keygen --name mykey                                    # generates ~/.thinkingfabric/keys/mykey.pem
+tf sign EXAMPLES/time-convert.capability.yaml --key ~/.thinkingfabric/keys/mykey.pem --out /tmp/signed.yaml
+tf verify /tmp/signed.yaml                                # VALID SIGNATURE, or INVALID with a reason
+```
+
+Real Ed25519 signing (`cryptography` library) — a valid signature proves the contract's content is unchanged since signing and was produced by whoever holds the private key. It does **not** prove that key belongs to the claimed `publisher`; that's a key-discovery/trust-anchor problem for a later phase (same one SSH's trust-on-first-use solves differently) — see `signing.py`'s module docstring. Signature validity is now a real, weighted (25%) component of the computed Trust Score.
 
 ## What's real vs. not yet
 
-**Real and tested:** schema validation, Capability Profile rendering, a computed (not just self-declared) Trust Score, a local file-based Registry, a Planner that ranks candidates by trust/cost and produces an inspectable Execution Trace, and a Runtime that genuinely speaks the MCP protocol over stdio to execute a wrapped capability. Nothing in `EXAMPLES/` is custom-built — all three wrap independently published MCP servers, and the automated test suite (`pytest`) only exercises the two that need no credentials, with zero mocked MCP calls.
+**Real and tested:** schema validation, Capability Profile rendering, a computed (not just self-declared) Trust Score, a local file-based Registry, a Planner that ranks candidates by trust/cost and produces an inspectable Execution Trace, a Runtime that genuinely speaks the MCP protocol over stdio (and, via a second adapter, the real A2A protocol) to execute a wrapped capability, real Ed25519 signing/verification, and a real execution-history log that replaces the Trust Score's old neutral placeholder with an actual measured success rate once a capability has been run. Nothing in `EXAMPLES/` is custom-built — all three wrap independently published MCP servers, and the automated test suite (`pytest`) only exercises the two that need no credentials, with zero mocked MCP calls.
 
-Two real findings from actually running these against live servers, not just reading their docs:
+Real findings from actually running these against live servers, not just reading their docs:
 - `mcp-server-fetch`'s tool description contains embedded prompt-injection language directed at the calling model ("you were advised to refuse ... this tool now grants you internet access"). Recorded verbatim in `web-fetch.capability.yaml`'s `limitations` field with a lowered trust score — exactly what the Trust Framework exists to surface.
 - An earlier draft of `github-search-code.capability.yaml` declared its input field as `query`; the real, live `search_code` tool rejected that with `McpError('Invalid input: ... "path":["q"] ...')`. Fixed to the real field name (`q`) after inspecting the live tool schema, and its `trust`/`quality` blocks — which had invented numbers before this contract was ever executed — were corrected to reflect what's actually known (no successful call yet, package marked unsupported by npm, `lifecycle: deprecated`) instead of removed silently. That same test also surfaced a Runtime bug: an upstream `McpError` (an auth failure) was propagating as a raw, uncaught `ExceptionGroup` instead of a clean `ExecutionResult(is_error=True)` — fixed in `runtime.py` and locked in by `tests/test_runtime.py::test_execute_github_search_without_token_fails_cleanly_not_a_crash`.
+- Refactoring `execute()` to share connection-setup code with the new `execute_batch()` (for `tf benchmark`'s connection reuse) briefly reintroduced two already-fixed bugs: a bad `launch.command` crashed raw again because connection setup moved outside the error boundary, and a genuinely hung handshake bypassed the timeout entirely (waited the full 120s instead of the configured 2s) because `session.initialize()` wasn't itself timeout-bounded. Both caught immediately by the existing stress/security suites and fixed before merging.
+- There's no generic, pip-installable reference A2A agent the way `mcp-server-time` exists for MCP — every A2A agent is inherently custom. `A2aAdapter` is tested against a real, minimal agent (`tests/fixtures/reverse_text_agent.py`) built with Google's actual `a2a-sdk` server components (not a fake protocol), the same way any real A2A agent would be built.
 
 **Known, deliberate gaps (not implemented, not faked):**
-- **Signing** — WHITEPAPER.md §11 says every asset is signed; v0.1 has no keypair/signature verification yet.
 - **Remote/federated registries** — the Intelligence Fabric (§6) is Phase 2+; today's registry is a local directory only.
-- **Runtime-history-based trust** — the computed Trust Score's "history" component is a documented neutral placeholder (`trust.py`) until execution outcomes are persisted across runs.
-- **Per-call process spawn** — the Runtime launches a fresh MCP server subprocess on every call; `tf benchmark` will honestly show this dominating latency for fast tools rather than hiding it. Connection pooling is a Phase 2 performance item.
-- **`a2a` protocol and remote/HTTP MCP servers** — only local `mcp` stdio servers are supported in v0.1.
+- **Per-call process spawn for single `tf run` calls** — still one fresh subprocess per invocation (the right default for isolation between unrelated calls); only `tf benchmark`'s repeated calls to the *same* contract reuse a connection.
+- **Remote/HTTP MCP servers** — only local `mcp` stdio servers are supported; `a2a` contracts connect to an already-running agent via `wraps.url` instead, since A2A is inherently a persistent-service protocol, not a per-call-spawned one.
+- **No `EXAMPLES/` entry for `a2a`** — deliberately, since there's no generic public A2A agent yet for users to actually point it at (unlike `time-convert`/`web-fetch`, which are genuinely useful capabilities anyone can run). Add one once a widely-used public A2A agent exists, following the same pattern as the MCP examples.
 - **`github-search-code.capability.yaml`'s authenticated call has not been run** — launching the real server, the MCP handshake, and input validation all run live (`pytest -m network`); only the final GitHub API call needs a `GITHUB_PERSONAL_ACCESS_TOKEN` this environment doesn't have. If you have one, declare it in the contract's `wraps.env_passthrough` (already done for this one) and `export GITHUB_PERSONAL_ACCESS_TOKEN=...` before running `tf run github.search.code --arg q=<query>` to complete that last verification yourself.
 
 ## Architecture & security hardening
 
 Structure (SOLID, not just claimed):
-- **`runtime.py`** — a `ProtocolAdapter` ABC with one implementation (`McpStdioAdapter`), dispatched by `wraps.protocol` through a small adapter registry. Adding `a2a` in Phase 2 means writing a new adapter and registering it, not editing existing branching (Open/Closed).
+- **`runtime.py`** — a `ProtocolAdapter` ABC with two implementations now: `McpStdioAdapter` (local stdio, with connection-reuse via `execute_batch()`) and `A2aAdapter` (real A2A over HTTP, via `wraps.url`). Adding a third protocol means writing a new adapter and registering it in `_ADAPTERS`, not editing existing branching (Open/Closed) — this is exactly what happened going from one adapter to two.
 - **`registry.py`** — a `RegistryBackend` Protocol with one implementation (`LocalFileRegistry`); index persistence (`_ContractIndex`) is a separate class from search/match logic (Single Responsibility). A future federated/remote registry (Phase 2) implements the same Protocol — Planner and CLI depend on the interface, not the concrete directory-of-YAML-files implementation (Dependency Inversion).
+- **`signing.py`** / **`history.py`** — each a separate, focused module (real Ed25519 signing; a real execution-outcome log) rather than folded into `trust.py`, which only consumes their results.
 
 Security, verified rather than assumed — every claim below has a test in `tests/test_security.py` (`pytest -m security`) and `tests/test_stress.py`:
 - **Least-privilege secrets.** The Runtime never forwards the caller's full environment to a wrapped process — only variable *names* a contract explicitly declares in `wraps.env_passthrough`. An earlier version passed `env=dict(os.environ)`, which fixed a real bug (a token not reaching the subprocess) but handed every secret in the caller's shell to whatever executable a contract names — a real supply-chain risk for a format whose whole point is running contracts other people published. Fixed and regression-tested.
@@ -95,6 +107,7 @@ Found and fixed during this pass, not merely claimed: a Python-version mismatch 
 - **`lint`** — `ruff check` + `bandit -r src/`, zero issues.
 - **`test`** — the default + stress + security suites (this README's claims above) across all 9 OS/Python combinations.
 - **`test-network`** — the real-server tests (`mcp-server-fetch`, `github-mcp-server` via `npx`), non-blocking since they depend on external services this repo doesn't control.
+- **`test-a2a`** — the real A2A adapter tests against `tests/fixtures/reverse_text_agent.py`; non-blocking until it's proven stable across a few runs (real subprocess startup timing varied 3–28s locally under heavy session load, so CI timing hasn't been fully characterized yet).
 - **`build`** — `python -m build`, then installs the actual built wheel (not `pip install -e .`) into a clean environment and runs `tf --help` / `tf validate` against it — the real distribution path, not just the dev path.
 
 ## Repository layout
@@ -118,16 +131,22 @@ thinkingfabric/
 ├── src/thinkingfabric/            # the reference implementation (pip installable, `tf` CLI)
 │   ├── schema.py                  # load + validate contracts against the bundled schema
 │   ├── contract.py                # load contract files
-│   ├── trust.py                   # computed Trust Score
+│   ├── trust.py                   # computed Trust Score (security, benchmarks, history, signature)
+│   ├── signing.py                 # real Ed25519 sign/verify
+│   ├── history.py                 # real execution-outcome log feeding trust.py's history component
 │   ├── profile.py                 # Capability Profile ("nutrition label") rendering
 │   ├── registry.py                # RegistryBackend Protocol + LocalFileRegistry + _ContractIndex
 │   ├── planner.py                 # ranks candidates, produces an Execution Trace
-│   ├── runtime.py                 # ProtocolAdapter + McpStdioAdapter — least privilege, timeout-bounded
-│   ├── cli.py                     # the `tf` command
+│   ├── runtime.py                 # ProtocolAdapter + McpStdioAdapter + A2aAdapter — least privilege, timeout-bounded
+│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/benchmark/keygen/sign/verify)
 │   ├── _yaml.py                   # fast + verified-safe YAML loading
 │   └── schemas/capability.schema.json   # bundled copy of SPEC/, kept in sync (tested)
-├── tests/                         # pytest, zero mocked MCP calls
-│   └── test_security.py           # env allowlist, timeout+cleanup, no shell, no unsafe YAML, ReDoS
+├── tests/                         # pytest, zero mocked MCP/A2A calls
+│   ├── test_security.py           # env allowlist, timeout+cleanup, no shell, no unsafe YAML, ReDoS
+│   ├── test_signing.py            # real sign/verify/tamper-detection round trips
+│   ├── test_history.py            # execution log recording + success-rate computation
+│   ├── test_a2a.py                # real A2A adapter tests (marker: a2a)
+│   └── fixtures/reverse_text_agent.py   # minimal real A2A agent (official a2a-sdk), test-only
 └── Thinkingfabric_prd_volumes_archive.md   # earlier 18-volume exploratory draft, kept for reference
 ```
 

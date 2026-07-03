@@ -8,12 +8,13 @@ import sys
 from pathlib import Path
 
 import click
+import yaml
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from thinkingfabric import planner, registry, runtime
-from thinkingfabric.contract import load_and_validate
+from thinkingfabric import history, planner, registry, runtime, signing
+from thinkingfabric.contract import load_and_validate, load_contract_file
 from thinkingfabric.profile import render as render_profile
 from thinkingfabric.schema import ContractValidationError
 
@@ -86,6 +87,51 @@ def inspect(path: str) -> None:
     """Render the Capability Profile ('nutrition label') for a contract file."""
     contract = load_and_validate(path)
     console.print(render_profile(contract))
+
+
+@main.command()
+@click.option("--name", default="default", show_default=True, help="Key name (file: <name>.pem).")
+@click.option("--key-dir", type=click.Path(path_type=Path), default=signing.DEFAULT_KEY_DIR, show_default=True)
+def keygen(name: str, key_dir: Path) -> None:
+    """Generate a new Ed25519 keypair for signing contracts."""
+    path = key_dir / f"{name}.pem"
+    if path.exists():
+        err_console.print(f"[red]refusing to overwrite existing key[/red] {escape(str(path))}")
+        raise SystemExit(1)
+    private_key, public_key = signing.generate_keypair()
+    signing.save_private_key(private_key, path)
+    console.print(f"[green]generated[/green] {escape(str(path))}")
+    console.print("Keep the private key file secret — anyone with it can sign contracts as you.")
+    console.print(f"Public key (safe to share): {signing.public_key_to_b64(public_key)}")
+
+
+@main.command(name="sign")
+@click.argument("path", type=click.Path(exists=True))
+@click.option("--key", "key_path", type=click.Path(exists=True, path_type=Path), required=True, help="Private key .pem to sign with.")
+@click.option("--out", type=click.Path(path_type=Path), default=None, help="Output path (default: overwrite PATH).")
+def sign_cmd(path: str, key_path: Path, out: Path | None) -> None:
+    """Sign a Capability Contract with an Ed25519 private key."""
+    contract = load_and_validate(path)
+    private_key = signing.load_private_key(key_path)
+    signed = signing.sign_contract(contract, private_key)
+    dest = out or Path(path)
+    dest.write_text(yaml.safe_dump(signed, sort_keys=False), encoding="utf-8")
+    console.print(f"[green]signed[/green] {escape(str(dest))} with {escape(str(key_path))}")
+
+
+@main.command(name="verify")
+@click.argument("path", type=click.Path(exists=True))
+def verify_cmd(path: str) -> None:
+    """Verify a Capability Contract's embedded Ed25519 signature."""
+    contract = load_contract_file(path)
+    result = signing.verify_contract(contract)
+    if result.valid:
+        console.print(f"[green]VALID SIGNATURE[/green] {escape(path)}")
+        console.print(f"  public key: {escape(result.public_key_b64 or '')}")
+        console.print(f"  signed at:  {escape(result.signed_at or '')}")
+    else:
+        err_console.print(f"[red]INVALID[/red] {escape(path)}: {escape(result.reason)}")
+        raise SystemExit(1)
 
 
 @main.command()
@@ -172,6 +218,9 @@ def run(query: str, arg_pairs: tuple[str, ...], max_cost: float | None, min_trus
     arguments = _parse_kv_args(arg_pairs)
     console.print(f"executing {escape(trace.chosen['id'])}@{escape(trace.chosen['version'])} with arguments {escape(str(arguments))} ...")
     result = runtime.execute(trace.chosen, arguments)
+    history.record_execution(
+        trace.chosen["id"], trace.chosen["version"], success=not result.is_error, latency_ms=result.latency_ms, registry_dir=registry_dir
+    )
     console.print(f"[bold green]result[/bold green] ({result.latency_ms:.0f}ms): {escape(str(result.output))}")
 
 
@@ -192,10 +241,15 @@ def benchmark(query: str, arg_pairs: tuple[str, ...], runs: int, registry_dir: P
     arguments = _parse_kv_args(arg_pairs)
     latencies = []
     errors = 0
-    for i in range(runs):
-        result = runtime.execute(contract, arguments)
+    # execute_batch() reuses one live connection across all `runs` calls
+    # instead of spawning a fresh subprocess per call — the actual fix for
+    # benchmark's per-call spawn overhead, not just a measurement of it.
+    for i, result in enumerate(runtime.execute_batch(contract, [arguments] * runs)):
         latencies.append(result.latency_ms)
         errors += int(result.is_error)
+        history.record_execution(
+            contract["id"], contract["version"], success=not result.is_error, latency_ms=result.latency_ms, registry_dir=registry_dir
+        )
         console.print(f"  run {i + 1}/{runs}: {result.latency_ms:.0f}ms")
 
     latencies.sort()

@@ -7,20 +7,23 @@ an independent score from the harder-to-fake evidence a contract carries, so
 a declared score can be checked against something.
 
 v0.1 weights (documented, not hidden):
-    30% — security review depth
-    15% — publisher identity verification
-    35% — measured benchmark scores
-    20% — runtime execution history
+    25% — security review depth
+    10% — publisher identity verification (self-declared, not cryptographic)
+    25% — measured benchmark scores
+    15% — runtime execution history (real, once available — see ExecutionHistory)
+    25% — cryptographic signature validity (see signing.py)
 
-The runtime-history weight currently uses a neutral placeholder (0.8) because
-this v0.1 registry does not yet persist execution outcomes across runs — see
-ROADMAP.md Phase 2 ("Trust"). That's a real gap, not a rounding error, so it's
-called out explicitly wherever a computed score is printed.
+Signature validity proves integrity (content unchanged since signing) and
+that whoever holds the private key produced it — it does NOT prove the
+public key belongs to the claimed publisher. Don't conflate the two; see
+signing.py's module docstring.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from thinkingfabric import signing
 
 _SECURITY_REVIEW_WEIGHTS = {
     "none": 0.0,
@@ -32,10 +35,11 @@ _SECURITY_REVIEW_WEIGHTS = {
 _NO_HISTORY_PLACEHOLDER = 0.8
 
 _WEIGHTS = {
-    "security": 0.30,
-    "verified": 0.15,
-    "benchmarks": 0.35,
-    "history": 0.20,
+    "security": 0.25,
+    "verified": 0.10,
+    "benchmarks": 0.25,
+    "history": 0.15,
+    "signature": 0.25,
 }
 
 
@@ -48,6 +52,8 @@ class TrustBreakdown:
     benchmark_component: float
     history_component: float
     history_is_placeholder: bool
+    signature_component: float
+    signature_present: bool
 
     def divergence_warning(self, threshold: float = 15.0) -> str | None:
         if self.declared_score is None:
@@ -62,7 +68,15 @@ class TrustBreakdown:
         return None
 
 
-def compute_trust(contract: dict) -> TrustBreakdown:
+def compute_trust(contract: dict, history_success_rate: float | None = None) -> TrustBreakdown:
+    """Compute an evidence-based Trust Score.
+
+    `history_success_rate` is an optional real success rate (0.0-1.0) from
+    past executions of this exact capability — the caller (typically the CLI,
+    via the registry's execution log) supplies it, since trust.py itself has
+    no knowledge of registries or execution history. Falls back to a
+    documented neutral placeholder if not provided.
+    """
     trust = contract.get("trust", {}) or {}
     quality = contract.get("quality", {}) or {}
 
@@ -75,13 +89,18 @@ def compute_trust(contract: dict) -> TrustBreakdown:
     else:
         benchmark_component = 0.5  # no evidence submitted — neither trusted nor penalized
 
-    history_component = _NO_HISTORY_PLACEHOLDER
+    history_is_placeholder = history_success_rate is None
+    history_component = _NO_HISTORY_PLACEHOLDER if history_is_placeholder else history_success_rate
+
+    signature_result = signing.verify_contract(contract)
+    signature_component = 1.0 if signature_result.valid else 0.0
 
     computed = 100 * (
         _WEIGHTS["security"] * security_component
         + _WEIGHTS["verified"] * verified_component
         + _WEIGHTS["benchmarks"] * benchmark_component
         + _WEIGHTS["history"] * history_component
+        + _WEIGHTS["signature"] * signature_component
     )
 
     return TrustBreakdown(
@@ -90,6 +109,8 @@ def compute_trust(contract: dict) -> TrustBreakdown:
         security_component=security_component,
         verified_component=verified_component,
         benchmark_component=round(benchmark_component, 3),
-        history_component=history_component,
-        history_is_placeholder=True,
+        history_component=round(history_component, 3),
+        history_is_placeholder=history_is_placeholder,
+        signature_component=signature_component,
+        signature_present=bool(contract.get("signature")),
     )

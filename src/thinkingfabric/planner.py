@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from thinkingfabric import history
 from thinkingfabric.contract import contract_key
 from thinkingfabric.registry import DEFAULT_REGISTRY_DIR, search
 from thinkingfabric.trust import compute_trust
@@ -66,7 +67,8 @@ def plan(
     scored: list[tuple[CandidateScore, dict]] = []
 
     for contract in candidates:
-        trust_breakdown = compute_trust(contract)
+        real_success_rate = history.success_rate(contract["id"], contract["version"], registry_dir)
+        trust_breakdown = compute_trust(contract, history_success_rate=real_success_rate)
         cost = contract.get("economics", {}).get("cost_per_call_usd")
 
         reasons = []

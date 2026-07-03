@@ -30,6 +30,57 @@ def test_inspect_renders_profile(github_example_path):
     assert "github.search.code" in result.output
 
 
+def test_keygen_sign_verify_end_to_end(tmp_path, time_example_path):
+    key_dir = tmp_path / "keys"
+    keygen_result = _run(["keygen", "--name", "test", "--key-dir", str(key_dir)])
+    assert keygen_result.exit_code == 0
+    assert (key_dir / "test.pem").exists()
+
+    contract_copy = tmp_path / "signed.capability.yaml"
+    contract_copy.write_text(time_example_path.read_text())
+
+    sign_result = _run(["sign", str(contract_copy), "--key", str(key_dir / "test.pem")])
+    assert sign_result.exit_code == 0
+
+    verify_result = _run(["verify", str(contract_copy)])
+    assert verify_result.exit_code == 0
+    assert "VALID SIGNATURE" in verify_result.output
+
+
+def test_keygen_refuses_to_overwrite_existing_key(tmp_path):
+    key_dir = tmp_path / "keys"
+    first = _run(["keygen", "--name", "test", "--key-dir", str(key_dir)])
+    assert first.exit_code == 0
+
+    second = _run(["keygen", "--name", "test", "--key-dir", str(key_dir)])
+    assert second.exit_code != 0
+
+
+def test_verify_unsigned_contract_fails(github_example_path):
+    result = _run(["verify", str(github_example_path)])
+    assert result.exit_code == 1
+    assert "INVALID" in result.output
+
+
+def test_verify_tampered_contract_fails(tmp_path, time_example_path):
+    key_dir = tmp_path / "keys"
+    _run(["keygen", "--name", "test", "--key-dir", str(key_dir)])
+
+    contract_copy = tmp_path / "signed.capability.yaml"
+    contract_copy.write_text(time_example_path.read_text())
+    _run(["sign", str(contract_copy), "--key", str(key_dir / "test.pem")])
+
+    import yaml
+
+    data = yaml.safe_load(contract_copy.read_text())
+    data["purpose"] = "tampered after signing"
+    contract_copy.write_text(yaml.safe_dump(data, sort_keys=False))
+
+    result = _run(["verify", str(contract_copy)])
+    assert result.exit_code == 1
+    assert "INVALID" in result.output
+
+
 def test_publish_then_list(github_example_path, registry_dir):
     publish_result = _run(["publish", str(github_example_path), "--registry-dir", str(registry_dir)])
     assert publish_result.exit_code == 0

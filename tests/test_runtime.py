@@ -8,11 +8,12 @@ needs real network access and is marked accordingly.
 """
 
 import json
+import time
 
 import pytest
 
 from thinkingfabric.contract import load_and_validate
-from thinkingfabric.runtime import RuntimeError_, execute
+from thinkingfabric.runtime import RuntimeError_, execute, execute_batch
 
 
 def test_execute_time_convert_returns_real_conversion(time_example_path):
@@ -41,6 +42,55 @@ def test_execute_without_launch_spec_raises_clear_error():
         assert False, "expected RuntimeError_"
     except RuntimeError_ as e:
         assert "wraps.launch" in str(e)
+
+
+def test_execute_batch_reuses_one_connection_and_is_faster(time_example_path):
+    """The actual claim under test isn't "N results come back correct" (that's
+    covered elsewhere) — it's that execute_batch() is meaningfully faster
+    than calling execute() N times, which is only true if it's genuinely
+    reusing one connection instead of spawning N subprocesses."""
+    contract = load_and_validate(time_example_path)
+    arguments = {"source_timezone": "UTC", "time": "09:00", "target_timezone": "UTC"}
+    n = 5
+
+    start = time.perf_counter()
+    for _ in range(n):
+        assert execute(contract, arguments).is_error is False
+    separate_elapsed = time.perf_counter() - start
+
+    start = time.perf_counter()
+    batch_results = execute_batch(contract, [arguments] * n)
+    batch_elapsed = time.perf_counter() - start
+
+    assert len(batch_results) == n
+    assert all(r.is_error is False for r in batch_results)
+    for r in batch_results:
+        payload = json.loads(r.output)
+        assert payload["source"]["timezone"] == "UTC"
+
+    # one subprocess spawn total vs n spawns should be substantially faster —
+    # generous margin (not a tight perf assertion) to avoid CI flakiness,
+    # but loose "batch isn't even faster at all" would mean reuse isn't real
+    assert batch_elapsed < separate_elapsed * 0.7
+    print(f"\n[batch reuse] separate={separate_elapsed:.2f}s batch={batch_elapsed:.2f}s for n={n}")
+
+
+def test_execute_batch_bad_launch_command_returns_errors_for_every_call():
+    """Connection-level failure (process never starts) must still produce
+    one ExecutionResult per requested call, not raise and not just return
+    fewer results than asked for."""
+    contract = {
+        "id": "batch.bad.launch",
+        "wraps": {
+            "protocol": "mcp",
+            "reference": "n/a",
+            "tool_name": "whatever",
+            "launch": {"command": "definitely-not-a-real-binary-xyz-12345", "args": []},
+        },
+    }
+    results = execute_batch(contract, [{}, {}, {}])
+    assert len(results) == 3
+    assert all(r.is_error for r in results)
 
 
 def test_execute_native_capability_raises_clear_error():
