@@ -1,0 +1,54 @@
+# ThinkingFabric — Roadmap
+
+*This is the living, actively-updated companion to [`WHITEPAPER.md §15`](WHITEPAPER.md#15-roadmap) — update this file as phases progress; the whitepaper stays stable.*
+
+## Phase 1 — Foundation
+
+- [x] Asset format — Capability Contract as the first supported asset shape
+- [x] Capability Contract schema — [`SPEC/capability.schema.json`](SPEC/capability.schema.json) (v0.1, `wraps`/`trust`/`economics`/`quality` sections; expect breaking changes)
+- [x] CLI — `tf validate/inspect/publish/list/search/plan/run/benchmark`, see README Quickstart
+- [x] Local runtime — real MCP stdio execution via the official `mcp` SDK (`src/thinkingfabric/runtime.py`)
+- [x] Planner — trust/cost ranking + Execution Trace (`src/thinkingfabric/planner.py`)
+- [x] Registry — local file-based (`src/thinkingfabric/registry.py`)
+- [ ] Signing — not yet implemented, see README "What's real vs. not yet"
+- [ ] Publishing real contracts for popular public MCP servers (only the local `github-search-code` example exists so far — it's not yet published anywhere)
+
+**Go-to-market:** contribute Capability Contracts for the 20 most-installed public MCP servers first, rather than waiting for organic adoption — see [`EXAMPLES/github-search-code.capability.yaml`](EXAMPLES/github-search-code.capability.yaml). This is the next concrete step — the reference implementation is ready to receive them.
+
+**Kill criteria:** if, after ~6 months of doing this, no real MCP server author has adopted the contract format, or developers report it adds overhead without adding trust/discoverability — pivot. See [`WHITEPAPER.md §18`](WHITEPAPER.md#18-kill-criteria--when-to-stop).
+
+## Phase 2 — Ecosystem
+
+- Capability graph
+- Trust
+- Marketplace
+- SDKs
+
+## Phase 3 — Enterprise
+
+- Enterprise governance
+- Federation
+- Certification
+- Billing
+
+## Phase 4 — Standard
+
+- Independent foundation
+- Multiple implementations
+- Global ecosystem
+
+---
+
+## Success Metrics
+
+| Milestone | Developers | Assets Published | Executions |
+|---|---|---|---|
+| Year 1 | 500 | 5,000 | 100K |
+| Year 3 | 50K | 500K | 500M |
+| Year 5 | 1M | 5M | 50B |
+
+**Technical:** conformant implementations, runtime compatibility, planner accuracy, execution reliability.
+
+**Ecosystem:** developers, published assets, active registries, marketplace activity.
+
+**Business:** cloud customers, enterprise deployments, marketplace transactions, community growth.

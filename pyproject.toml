@@ -1,0 +1,46 @@
+[project]
+name = "thinkingfabric"
+version = "0.1.0"
+description = "Reference CLI, Registry, Planner, and MCP-wrapping Runtime for the ThinkingFabric Capability Contract standard"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "click>=8.1",
+    "pyyaml>=6.0",
+    "jsonschema>=4.0",
+    "rich>=13.0",
+    "mcp>=1.0",
+]
+
+# thinkingfabric itself never bundles an MCP server implementation — it wraps
+# whatever real ones you point it at. These are the two the shipped EXAMPLES/
+# and test suite wrap: real, officially published MCP reference servers
+# (github.com/modelcontextprotocol/servers), not anything written for this repo.
+[project.optional-dependencies]
+examples = ["mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1"]
+dev = ["pytest>=8.0", "mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1"]
+
+[project.scripts]
+tf = "thinkingfabric.cli:main"
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+thinkingfabric = ["schemas/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# fast default run: pytest
+# include real-network tests:    pytest -m network
+# include scale/concurrency/adversarial tests: pytest -m stress
+addopts = "-m 'not network and not stress'"
+markers = [
+    "network: test requires real outbound internet access",
+    "stress: heavier scale/concurrency/adversarial-input test, run explicitly",
+]

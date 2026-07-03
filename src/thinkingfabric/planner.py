@@ -1,0 +1,120 @@
+"""Planner: ranks Registry candidates against constraints and produces an
+Execution Trace explaining the decision (WHITEPAPER.md §6)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from thinkingfabric.contract import contract_key
+from thinkingfabric.registry import DEFAULT_REGISTRY_DIR, search
+from thinkingfabric.trust import compute_trust
+
+
+@dataclass
+class CandidateScore:
+    id: str
+    version: str
+    computed_trust: float
+    cost_per_call_usd: float | None
+    meets_constraints: bool
+    rejection_reason: str | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "version": self.version,
+            "computed_trust": self.computed_trust,
+            "cost_per_call_usd": self.cost_per_call_usd,
+            "meets_constraints": self.meets_constraints,
+            "rejection_reason": self.rejection_reason,
+        }
+
+
+@dataclass
+class ExecutionTrace:
+    query: str
+    max_cost: float | None
+    min_trust: float | None
+    candidates: list[CandidateScore] = field(default_factory=list)
+    chosen: dict | None = None
+    reason: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "query": self.query,
+            "constraints": {"max_cost": self.max_cost, "min_trust": self.min_trust},
+            "candidates": [c.to_dict() for c in self.candidates],
+            "chosen": {"id": self.chosen["id"], "version": self.chosen["version"]} if self.chosen else None,
+            "reason": self.reason,
+        }
+
+    def to_json(self) -> str:
+        return json.dumps(self.to_dict(), indent=2)
+
+
+def plan(
+    query: str,
+    registry_dir: Path = DEFAULT_REGISTRY_DIR,
+    max_cost: float | None = None,
+    min_trust: float | None = None,
+) -> ExecutionTrace:
+    """Search the registry for `query`, score and filter candidates, and pick
+    the best one — highest computed trust, tie-broken by lowest cost."""
+    candidates = search(query, registry_dir)
+    scored: list[tuple[CandidateScore, dict]] = []
+
+    for contract in candidates:
+        trust_breakdown = compute_trust(contract)
+        cost = contract.get("economics", {}).get("cost_per_call_usd")
+
+        reasons = []
+        if max_cost is not None and cost is not None and cost > max_cost:
+            reasons.append(f"cost {cost} > max_cost {max_cost}")
+        if min_trust is not None and trust_breakdown.computed_score < min_trust:
+            reasons.append(f"computed trust {trust_breakdown.computed_score} < min_trust {min_trust}")
+
+        score = CandidateScore(
+            id=contract["id"],
+            version=contract["version"],
+            computed_trust=trust_breakdown.computed_score,
+            cost_per_call_usd=cost,
+            meets_constraints=not reasons,
+            rejection_reason="; ".join(reasons) or None,
+        )
+        scored.append((score, contract))
+
+    eligible = [(s, c) for s, c in scored if s.meets_constraints]
+
+    if not eligible:
+        return ExecutionTrace(
+            query=query,
+            max_cost=max_cost,
+            min_trust=min_trust,
+            candidates=[s for s, _ in scored],
+            chosen=None,
+            reason=(
+                f"no candidate met constraints (found {len(scored)} candidate(s) for '{query}')"
+                if scored
+                else f"no published capability matches '{query}'"
+            ),
+        )
+
+    eligible.sort(key=lambda pair: (-pair[0].computed_trust, pair[0].cost_per_call_usd or 0.0))
+    winner_score, winner_contract = eligible[0]
+
+    reason = (
+        f"selected {contract_key(winner_contract)}: highest computed trust "
+        f"({winner_score.computed_trust:.1f}) among {len(eligible)} candidate(s) meeting constraints "
+        f"(max_cost={max_cost}, min_trust={min_trust})"
+    )
+
+    return ExecutionTrace(
+        query=query,
+        max_cost=max_cost,
+        min_trust=min_trust,
+        candidates=[s for s, _ in scored],
+        chosen=winner_contract,
+        reason=reason,
+    )

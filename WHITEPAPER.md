@@ -1,0 +1,537 @@
+# ThinkingFabric
+
+## Whitepaper
+
+**Version:** 1.0
+**Status:** Founder Draft
+
+**Describe Intelligence Once. Execute Anywhere.**
+
+> This is the canonical definition of ThinkingFabric — read this before anything else in the repo. The exploratory 18-volume founder draft that preceded this document is preserved for reference in [`Thinkingfabric_prd_volumes_archive.md`](Thinkingfabric_prd_volumes_archive.md); mine it chapter-by-chapter when writing each subsystem's detailed engineering spec (see [`ROADMAP.md`](ROADMAP.md)).
+
+---
+
+## Why ThinkingFabric Exists
+
+```
+Software
+   ↓
+Not portable
+   ↓
+Containers
+   ↓
+Portable Software
+
+
+Intelligence
+   ↓
+Not portable
+   ↓
+ThinkingFabric
+   ↓
+Portable Intelligence
+```
+
+Software had the same problem twenty years ago: every stack packaged, deployed, and ran things differently. Containers fixed that by standardizing one portable unit that ran anywhere. Intelligence hasn't had its container moment yet — every framework still defines its own agent format, and nothing describes what a capability does, costs, or can be trusted to do, independent of how it was built. ThinkingFabric is that standard.
+
+---
+
+## At a Glance
+
+```
+Developer
+      │
+      ▼
+ThinkingFabric CLI
+      │
+      ▼
+Registry
+      │
+      ▼
+Planner
+      │
+      ▼
+Execution Engine
+      │
+      ▼
+Runtime
+      │
+      ▼
+Models / Tools
+      │
+      ▼
+Results
+```
+
+---
+
+## 1. Vision
+
+**Mission**
+
+Create the world's first open operating system for portable intelligence — enabling any intelligence capability to be packaged, discovered, composed, executed, trusted, governed, and monetized across any compliant runtime.
+
+Just as containers made software portable, ThinkingFabric makes intelligence portable.
+
+---
+
+## 2. Problem Statement
+
+Today's AI ecosystem is fragmented:
+
+- Every platform defines its own intelligence format.
+- Capabilities cannot be easily reused across platforms.
+- No standard exists for describing capabilities.
+- No portable execution model exists.
+- Marketplace assets are vendor-locked.
+- Enterprises lack governance and interoperability.
+- There is no common way to compose intelligence from reusable building blocks.
+
+This limits collaboration, reuse, and scalability.
+
+---
+
+## 3. Proposed Solution
+
+ThinkingFabric introduces a vendor-neutral standard composed of:
+
+- Intelligence Assets
+- Capability Contracts
+- Execution Contracts
+- Planning
+- Runtime Execution
+- Intelligence Fabric
+- Trust Framework
+- Developer Platform
+- Enterprise Platform
+- Marketplace
+- Governance Model
+
+Together, these create a portable ecosystem for intelligence.
+
+---
+
+## 4. Design Principles
+
+**Describe Intelligence Once. Execute Anywhere.**
+
+- **Portable** — Assets run across compliant runtimes.
+- **Declarative** — Every asset and execution is described, not hardcoded.
+- **Composable** — Capabilities combine into larger solutions.
+- **Observable** — Every execution produces an auditable Execution Trace.
+- **Trustworthy** — Decisions are based on measurable evidence, not popularity.
+- **Vendor Neutral** — No single implementation or provider is privileged.
+- **Open** — Specifications are publicly governed.
+- **Enterprise Ready** — Security, governance, and compliance are built in from day one.
+
+---
+
+## 5. System Overview
+
+```
+User Intent
+      │
+      ▼
+Planner
+      │
+Execution Contract
+      │
+Execution Engine
+      │
+Runtime Kernel
+      │
+Infrastructure
+      │
+Tools / Models / Connectors
+```
+
+Supporting all of this are:
+
+- Intelligence Assets
+- Capability Graph
+- Intelligence Fabric
+- Trust Services
+- Registry
+- Marketplace
+- Enterprise Governance
+
+---
+
+## 6. Key Building Blocks
+
+### Intelligence Assets
+
+The universal distributable unit.
+
+Examples: Intelligence Packages, Knowledge Packs, Policy Packs, Memory Packs, Connectors, Validators, Templates.
+
+### Capability Contract
+
+The machine-readable spec: what an asset can do, inputs, outputs, constraints, quality guarantees, dependencies. See [`SPEC/capability.schema.json`](SPEC/capability.schema.json).
+
+### Capability Profile (the "Nutrition Label")
+
+The human-readable rendering of a Capability Contract — one glance tells you whether to trust and afford an asset, the same way a nutrition label tells you what's in food without reading the manufacturing spec:
+
+```
+Capability Profile — github.search.code@1.0.0
+
+Capabilities   github.search.code
+Cost           $0.002 / call
+Latency        280ms p50 / 900ms p95
+Trust          92 / 100 (third-party reviewed)
+Knowledge      GitHub REST API
+Policies       None required
+Inputs         query: string, repo: string (optional)
+Outputs        results: array<SearchResult>
+Benchmarks     98.4% schema-valid responses (n=10,000)
+Risk           Low — read-only, no write scopes
+License        MIT
+Version        1.0.0
+```
+
+Every registry listing, CLI `inspect` command, and marketplace page renders this same card. See [`EXAMPLES/github-search-code.capability.yaml`](EXAMPLES/github-search-code.capability.yaml) for the full contract this is rendered from.
+
+### Execution Contract
+
+Defines: desired outcome, selected capabilities, runtime requirements, policies, budget, validation rules.
+
+### Planner
+
+Converts user intent into execution plans.
+
+Responsibilities: intent understanding, capability selection, planning, optimization.
+
+### Execution Engine
+
+Orchestrates: scheduling, dependencies, parallelism, recovery, checkpointing.
+
+### Execution Trace
+
+Every execution produces a trace: the recorded sequence of Planner decisions (why this capability, why this package, why this budget tradeoff), the capabilities it selected, and the validation outcomes that produced the result. This is what makes a Planner decision explainable after the fact — the answer to "why did the system choose this" is always a real, inspectable record, never a guess.
+
+### Runtime Kernel
+
+Executes assets safely.
+
+Responsibilities: isolation, memory injection, knowledge loading, policy enforcement, tool execution.
+
+### Capability Graph
+
+The semantic layer connecting every capability, package, and outcome. This is what makes discovery search-based instead of folder-based, and lets the Planner walk relationships (depends-on, specializes, composes) instead of matching keywords.
+
+```
+Capability Graph
+      │
+      ▼
+   Search
+      │
+      ▼
+Dependencies
+      │
+      ▼
+Composition
+      │
+      ▼
+  Planner
+      │
+      ▼
+ Execution
+```
+
+### Intelligence Fabric
+
+Federates registries, trust, discovery, and synchronization across independent implementations — so a Planner query can be answered by any registry, not just the one it started in:
+
+```
+       Planner
+          │
+          ▼
+Intelligence Fabric
+          │
+   ┌──────┼──────┐
+   ▼      ▼      ▼
+Registry Registry Registry
+   A       B       C
+          │
+          ▼
+   Choose Best Asset
+```
+
+Conceptually, this is what DNS is for domain names: no registry is authoritative, but every registry speaks the same protocol.
+
+### Marketplace
+
+Provides discovery, publishing, licensing, monetization, analytics, benchmarking, and certification. Built on top of the Intelligence Fabric — an application on the open standard, not the standard itself.
+
+### Trust Framework
+
+A Trust Score is computed from measurable evidence, not popularity:
+
+```
+                Trust Score
+                     │
+   ┌───────┬─────────┼─────────┬───────────┐
+   ▼       ▼         ▼         ▼           ▼
+Security Benchmarks Runtime  Community  Publisher    Certification
+                    History             Reputation
+```
+
+### Intelligence Asset Lifecycle
+
+Every asset moves through one lifecycle, the same way a container image does:
+
+```
+Create
+   ↓
+Validate
+   ↓
+Benchmark
+   ↓
+Sign
+   ↓
+Publish
+   ↓
+Discover
+   ↓
+Install
+   ↓
+Execute
+   ↓
+Observe
+   ↓
+Improve
+   ↓
+Republish
+```
+
+This lifecycle is the primary mental model developers should carry — every tool, doc, and API in ThinkingFabric maps back to one of these stages.
+
+---
+
+## 7. Personas
+
+- Individual developers
+- Open-source contributors
+- Startups
+- Enterprises
+- Governments
+- Research institutions
+- Marketplace publishers
+- Runtime providers
+- Cloud providers
+
+**In practice, these look like:**
+
+| Persona | Role | Needs |
+|---|---|---|
+| Alex | Independent Developer | Portable intelligence — build once, run on any compliant runtime |
+| Sarah | Enterprise Architect | Governance, audit, and control over what runs inside her organization |
+| Ravi | Marketplace Publisher | A way to package, price, and earn revenue from his capabilities |
+| Priya | Cloud Platform Lead | A standard runtime target she can host and monetize without owning the ecosystem |
+
+---
+
+## 8. Developer Experience
+
+```
+Developer
+   ↓
+Install CLI
+   ↓
+Create Asset
+   ↓
+Validate
+   ↓
+Benchmark
+   ↓
+Sign
+   ↓
+Publish
+   ↓
+Execute
+   ↓
+Improve
+```
+
+Core tooling includes: CLI, SDKs, Local Runtime, Registry, Debugger, Validator.
+
+---
+
+## 9. Enterprise Experience
+
+```
+Enterprise
+   ↓
+Private Registry
+   ↓
+Governance
+   ↓
+Deploy Runtime
+   ↓
+Policies
+   ↓
+Audit
+   ↓
+Billing
+```
+
+Organizations can also: integrate with existing identity systems, control data residency, and manage costs across teams.
+
+---
+
+## 10. Marketplace & Ecosystem
+
+The marketplace supports: free assets, commercial assets, subscriptions, usage-based pricing, bundles, collections, benchmark reports, trust profiles, publishing, and certification.
+
+(Earlier drafts called this "Exchange" — kept as Marketplace here rather than introducing a second name for the same component; see the note in [§21](#21-competitive-position) about avoiding rename-driven scope creep.)
+
+It is an application built on the open standard — not the standard itself.
+
+---
+
+## 11. Security & Trust
+
+Every asset:
+
+- Is signed.
+- Has a verifiable identity.
+- Can be benchmarked.
+- Can be certified.
+- Produces auditable execution records.
+
+Trust is evidence-based.
+
+---
+
+## 12. Economics
+
+Supported models: free, subscription, pay-per-execution, enterprise contracts, revenue sharing, internal chargeback.
+
+Revenue distribution is transparent and configurable.
+
+---
+
+## 13. Open Governance
+
+An independent foundation stewards: specifications, RFCs, conformance, certification, trademarks.
+
+Commercial vendors compete on implementation, not control of the standard.
+
+**Company vs. Foundation.** This split is deliberate and should hold from day one:
+
+| | Owns |
+|---|---|
+| **Foundation** | Specification, RFCs, conformance, certification, trademarks |
+| **Company** | Managed Cloud, Enterprise Edition, Marketplace, Analytics, Hosted Runtime |
+
+The Foundation should never operate the dominant commercial marketplace — that keeps the standard vendor-neutral while still giving the company a clear, non-conflicted commercial path.
+
+---
+
+## 14. Reference Architecture
+
+Core services include: Identity, Registry, Planner, Execution Engine, Runtime, Marketplace, Trust, Analytics, Billing, Policy, Search.
+
+All services are modular and event-driven.
+
+---
+
+## 15. Roadmap
+
+See [`ROADMAP.md`](ROADMAP.md) for the living, actively-updated version. Summary:
+
+**Phase 1 — Foundation:** Asset format, Capability Contract schema, CLI, Local runtime, Planner, Registry — a working reference implementation of all six now exists (see the repo root [`README.md`](README.md) Quickstart); signing and publishing real contracts for popular public MCP servers are still open. Go-to-market: contribute Capability Contracts for the 20 most-installed public MCP servers first, rather than waiting for organic adoption.
+
+**Phase 2 — Ecosystem:** Capability graph, Trust, Marketplace, SDKs.
+
+**Phase 3 — Enterprise:** Enterprise governance, Federation, Certification, Billing.
+
+**Phase 4 — Standard:** Independent foundation, Multiple implementations, Global ecosystem.
+
+---
+
+## 16. Success Metrics
+
+| Milestone | Developers | Assets Published | Executions |
+|---|---|---|---|
+| Year 1 | 500 | 5,000 | 100K |
+| Year 3 | 50K | 500K | 500M |
+| Year 5 | 1M | 5M | 50B |
+
+**Technical:** conformant implementations, runtime compatibility, planner accuracy, execution reliability.
+
+**Business:** cloud customers, enterprise deployments, marketplace transactions, community growth.
+
+---
+
+## 17. Non-Goals
+
+ThinkingFabric v1 will **not**:
+
+- Build its own LLM.
+- Replace MCP.
+- Replace A2A.
+- Replace Kubernetes.
+- Replace Docker.
+- Replace LangGraph.
+- Replace cloud providers.
+
+Instead: integrate. Scope discipline is what keeps this buildable — see [§21](#21-competitive-position).
+
+---
+
+## 18. Kill Criteria — When to Stop
+
+The Phase 1 bet is deliberately falsifiable. Pivot away from the Capability Contract wedge if, after a defined outreach window (e.g. 6 months of actively publishing contracts for popular MCP servers), real MCP server authors are not adopting the contract format, or developers consistently report that the contract adds overhead without adding trust or discoverability. Writing this down now, before the bet is made, is what prevents sunk-cost drift later.
+
+---
+
+## 19. Risks
+
+- Scope is extremely large.
+- Standard adoption requires community trust.
+- Ecosystem growth takes time.
+- Balancing openness with commercial sustainability.
+- Maintaining interoperability as the platform evolves.
+
+---
+
+## 20. Strategic Positioning
+
+ThinkingFabric is not:
+
+- An AI model.
+- An agent framework.
+- A marketplace.
+- A cloud platform.
+
+ThinkingFabric is: an open interoperability layer for portable intelligence.
+
+---
+
+## 21. Competitive Position
+
+ThinkingFabric complements existing ecosystems rather than replacing them:
+
+- Model providers can power assets.
+- Agent frameworks can target ThinkingFabric.
+- Cloud providers can host ThinkingFabric runtimes.
+- Enterprises can adopt ThinkingFabric without abandoning existing infrastructure.
+
+**Relationship to existing protocols:**
+
+| | MCP | A2A | ThinkingFabric |
+|---|---|---|---|
+| Defines | Tool invocation format | Agent-to-agent handoff | Trust, cost, and quality metadata |
+| Answers | "How do I call this tool?" | "How do two agents hand off work?" | "Should I trust, afford, and select this asset?" |
+| Adoption today | Broad, real | Growing | Pre-launch |
+| Relationship to ThinkingFabric | Wrapped and annotated | Wrapped and annotated | — |
+
+Early implementations should wrap and annotate existing MCP servers rather than compete with them — see [`EXAMPLES/github-search-code.capability.yaml`](EXAMPLES/github-search-code.capability.yaml) for what that looks like concretely.
+
+---
+
+## 22. North Star
+
+Make intelligence as portable, composable, and interoperable as software became through containers and open standards.

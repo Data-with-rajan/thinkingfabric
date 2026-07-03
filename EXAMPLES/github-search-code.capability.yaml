@@ -1,0 +1,94 @@
+# Worked example: a Capability Contract wrapping the `search_code` tool of the
+# real, published npm package @modelcontextprotocol/server-github, launched
+# and actually connected to over real MCP stdio while building this contract.
+#
+# Two things were only discovered by actually running it, not by reading docs:
+#   1. npm flags this package "no longer supported" — it's the older reference
+#      implementation from modelcontextprotocol/servers, superseded by the
+#      Go-based github.com/github/github-mcp-server. It still works today,
+#      which is why it's what's wrapped here, but expect it to stop working
+#      without notice — see `lifecycle: deprecated` below.
+#   2. The real input schema uses `q` (GitHub search syntax), not `query` —
+#      an earlier draft of this contract had the wrong field name and failed
+#      with a real McpError from the live server until corrected here.
+#
+# Validate against: ../SPEC/capability.schema.json
+
+id: github.search.code
+version: 1.0.0
+publisher: thinkingfabric-community
+purpose: Search source code across GitHub repositories.
+
+wraps:
+  protocol: mcp
+  reference: "npmjs.com/package/@modelcontextprotocol/server-github (deprecated reference server, still functional)"
+  tool_name: search_code
+  # Actually launches and connects over real MCP stdio without a token — the
+  # handshake and input validation both run for real. Calling search_code
+  # against the live GitHub API additionally requires a
+  # GITHUB_PERSONAL_ACCESS_TOKEN env var, which this environment doesn't have;
+  # see README.md "What's real vs. not yet" for exactly what was and wasn't verified.
+  launch:
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-github"]
+
+capabilities:
+  - github.search.code
+
+limitations:
+  - Cannot search private repositories without a scoped token.
+  - Cannot modify or write to repositories (read-only).
+  - Wraps a package npm marks as no longer supported — may stop working without notice.
+
+inputs:
+  type: object
+  required: [q]
+  additionalProperties: false
+  properties:
+    q:
+      type: string
+      description: GitHub code search query syntax (this is the real, verified field name — not "query").
+    order:
+      type: string
+      enum: [asc, desc]
+    page:
+      type: number
+      minimum: 1
+    per_page:
+      type: number
+      minimum: 1
+      maximum: 100
+
+outputs:
+  type: object
+  description: Real shape not yet confirmed against a live authenticated call — see limitations.
+
+permissions:
+  - internet
+  - github
+
+dependencies: []
+
+# No quality block: no successful authenticated call has been made against
+# the live GitHub API (no GITHUB_PERSONAL_ACCESS_TOKEN in this environment),
+# so there is no real latency or benchmark data to declare. An earlier draft
+# of this file had invented numbers here (280ms/900ms, a 98.4% benchmark) —
+# removed rather than kept, since a fabricated number is worse than none.
+
+trust:
+  score: 45
+  security_review: self-attested
+  publisher_verified: false
+  # Deliberately low: this wraps a package npm marks unsupported, and no
+  # third-party review or successful live call has actually happened.
+
+economics:
+  model: free
+  cost_per_call_usd: 0.002
+
+compatibility:
+  runtime_min_version: "0.1.0"
+  regions: [us, eu]
+
+lifecycle: deprecated
+license: MIT

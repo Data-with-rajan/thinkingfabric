@@ -1,0 +1,78 @@
+# Wraps the REAL, officially published MCP reference server `mcp-server-time`
+# (pip install mcp-server-time — github.com/modelcontextprotocol/servers).
+# Zero network dependency, zero credentials, deterministic-shaped output —
+# this is the primary example the test suite and stress tests run against.
+#
+# Validate against: ../SPEC/capability.schema.json
+
+id: time.convert
+version: 1.0.0
+publisher: thinkingfabric-community
+purpose: Convert a time between IANA timezones.
+
+wraps:
+  protocol: mcp
+  reference: "pypi.org/project/mcp-server-time (official MCP reference server)"
+  tool_name: convert_time
+  launch:
+    command: python
+    args: ["-m", "mcp_server_time", "--local-timezone", "UTC"]
+
+capabilities:
+  - time.convert
+
+limitations:
+  - Timezone data accuracy depends on the host's installed IANA tzdata.
+  - Does not handle historical timezone rule changes before tzdata's coverage.
+
+inputs:
+  type: object
+  required: [source_timezone, time, target_timezone]
+  properties:
+    source_timezone:
+      type: string
+      description: IANA timezone name, e.g. UTC or America/New_York.
+    time:
+      type: string
+      description: Time to convert, 24-hour HH:MM format.
+    target_timezone:
+      type: string
+      description: IANA timezone name to convert into.
+
+outputs:
+  type: object
+  properties:
+    source:
+      type: object
+    target:
+      type: object
+    time_difference:
+      type: string
+
+permissions: []
+
+dependencies: []
+
+quality:
+  latency_p50_ms: 1100
+  latency_p95_ms: 1400
+  benchmarks:
+    - name: correct_utc_offset_rate
+      score: 1.0
+      n: 20
+
+trust:
+  score: 88
+  security_review: third-party
+  publisher_verified: true
+
+economics:
+  model: free
+  cost_per_call_usd: 0.0
+
+compatibility:
+  runtime_min_version: "0.1.0"
+  regions: [us, eu]
+
+lifecycle: stable
+license: MIT

@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thinkingfabric.dev/schemas/capability.schema.json",
+  "title": "ThinkingFabric Capability Contract",
+  "description": "Machine-readable declaration of what an Intelligence Asset can do, what it costs, and how much it can be trusted. v0.1 draft — expect breaking changes before Phase 1 is complete.",
+  "type": "object",
+  "required": ["id", "version", "publisher", "purpose", "capabilities", "inputs", "outputs"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)*$",
+      "description": "Globally unique, hierarchical capability id, e.g. github.search.code"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Semantic version of this contract, e.g. 1.0.0"
+    },
+    "publisher": {
+      "type": "string",
+      "description": "Identity of the party publishing this contract"
+    },
+    "purpose": {
+      "type": "string",
+      "description": "One human-readable sentence describing what this asset does"
+    },
+    "wraps": {
+      "type": "object",
+      "description": "Present if this contract annotates an existing MCP or A2A asset rather than a native ThinkingFabric asset",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "enum": ["mcp", "a2a", "native"]
+        },
+        "reference": {
+          "type": "string",
+          "description": "URI or package identifier of the wrapped server/agent/tool"
+        },
+        "tool_name": {
+          "type": "string",
+          "description": "The tool name to invoke on the wrapped MCP server when this capability is executed"
+        },
+        "launch": {
+          "type": "object",
+          "description": "How the ThinkingFabric runtime should launch the wrapped server over stdio. Optional — omit for references that aren't locally launchable (e.g. remote HTTP-based servers).",
+          "properties": {
+            "command": { "type": "string" },
+            "args": { "type": "array", "items": { "type": "string" } }
+          },
+          "required": ["command", "args"]
+        }
+      },
+      "required": ["protocol", "reference"]
+    },
+    "capabilities": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1,
+      "description": "Hierarchical capability ids this asset implements"
+    },
+    "limitations": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Explicit things this asset cannot or should not do"
+    },
+    "inputs": {
+      "type": "object",
+      "description": "JSON Schema fragment describing accepted input"
+    },
+    "outputs": {
+      "type": "object",
+      "description": "JSON Schema fragment describing produced output"
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["internet", "filesystem", "database", "email", "browser", "terminal", "github", "slack", "stripe", "aws"]
+      },
+      "description": "Declared permissions this asset requires, least-privilege by default"
+    },
+    "dependencies": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Other capability ids this asset depends on"
+    },
+    "quality": {
+      "type": "object",
+      "properties": {
+        "latency_p50_ms": { "type": "number" },
+        "latency_p95_ms": { "type": "number" },
+        "benchmarks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "score"],
+            "properties": {
+              "name": { "type": "string" },
+              "score": { "type": "number" },
+              "n": { "type": "integer" }
+            }
+          }
+        }
+      }
+    },
+    "trust": {
+      "type": "object",
+      "properties": {
+        "score": { "type": "number", "minimum": 0, "maximum": 100 },
+        "security_review": {
+          "type": "string",
+          "enum": ["none", "self-attested", "third-party", "certified"]
+        },
+        "publisher_verified": { "type": "boolean" }
+      }
+    },
+    "economics": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "enum": ["free", "subscription", "per-execution", "enterprise"]
+        },
+        "cost_per_call_usd": { "type": "number", "minimum": 0 }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "properties": {
+        "runtime_min_version": { "type": "string" },
+        "regions": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "lifecycle": {
+      "type": "string",
+      "enum": ["experimental", "beta", "stable", "deprecated", "archived"],
+      "default": "experimental"
+    },
+    "license": {
+      "type": "string",
+      "description": "SPDX license identifier, e.g. MIT"
+    }
+  }
+}
