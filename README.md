@@ -1,5 +1,7 @@
 # ThinkingFabric
 
+[![CI](https://github.com/Data-with-rajan/thinkingfabric/actions/workflows/ci.yml/badge.svg)](https://github.com/Data-with-rajan/thinkingfabric/actions/workflows/ci.yml)
+
 **Describe Intelligence Once. Execute Anywhere.**
 
 An open operating system for portable intelligence — packaging, discovering, composing, executing, trusting, governing, and monetizing AI capabilities across any compliant runtime.
@@ -91,11 +93,13 @@ Found and fixed during this pass, not merely claimed: a Python-version mismatch 
 ```
 thinkingfabric/
 ├── README.md
+├── LICENSE                         # Apache-2.0, matching pyproject.toml
 ├── WHITEPAPER.md
 ├── VISION.md
 ├── ROADMAP.md
 ├── ARCHITECTURE.md
 ├── pyproject.toml
+├── .github/workflows/ci.yml        # lint + security scan + os/python test matrix + build verification
 ├── SPEC/
 │   └── capability.schema.json
 ├── EXAMPLES/
