@@ -26,7 +26,11 @@ def _fix_windows_console_encoding() -> None:
         if hasattr(stream, "reconfigure"):
             try:
                 stream.reconfigure(encoding="utf-8")
-            except Exception:
+            except (ValueError, OSError):
+                # Best-effort: a stream that exists but can't be reconfigured
+                # (e.g. certain redirected/piped output) just keeps its
+                # original encoding — narrowed from a blanket `except
+                # Exception` so a genuinely unexpected error isn't hidden.
                 pass
 
 

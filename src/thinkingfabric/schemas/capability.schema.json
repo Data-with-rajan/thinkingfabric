@@ -48,6 +48,11 @@
             "args": { "type": "array", "items": { "type": "string" } }
           },
           "required": ["command", "args"]
+        },
+        "env_passthrough": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$" },
+          "description": "Explicit allowlist of environment variable NAMES (never values — those stay in the caller's shell) the runtime is permitted to forward to this specific wrapped process, e.g. [\"GITHUB_PERSONAL_ACCESS_TOKEN\"]. The runtime never forwards the full environment: least privilege by default (Design Principle 6, WHITEPAPER.md §4/§11) — a contract only gets the secrets it explicitly declares needing, not everything in the caller's shell."
         }
       },
       "required": ["protocol", "reference"]

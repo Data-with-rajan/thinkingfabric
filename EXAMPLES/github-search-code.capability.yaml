@@ -28,9 +28,15 @@ wraps:
   # against the live GitHub API additionally requires a
   # GITHUB_PERSONAL_ACCESS_TOKEN env var, which this environment doesn't have;
   # see README.md "What's real vs. not yet" for exactly what was and wasn't verified.
+  #
+  # env_passthrough is the explicit, least-privilege declaration of which
+  # named secrets this specific capability is allowed to receive from the
+  # caller's shell — the Runtime never forwards the full environment, only
+  # exactly what's listed here (WHITEPAPER.md §4/§11, "Security by Design").
   launch:
     command: npx
     args: ["-y", "@modelcontextprotocol/server-github"]
+  env_passthrough: ["GITHUB_PERSONAL_ACCESS_TOKEN"]
 
 capabilities:
   - github.search.code

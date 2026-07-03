@@ -9,7 +9,6 @@ Run explicitly with: pytest -m stress -v
 import concurrent.futures
 import json
 import time
-from pathlib import Path
 
 import pytest
 import yaml
@@ -160,7 +159,14 @@ def test_execute_with_invalid_timezone_returns_error_not_crash(time_example_path
     assert result.is_error is True
 
 
-def test_execute_with_nonexistent_launch_command_raises_clean_error():
+def test_execute_with_nonexistent_launch_command_fails_cleanly_not_a_crash():
+    """A bad launch.command is a *runtime* failure (the process never starts),
+    distinct from a *contract* misconfiguration (missing wraps.launch/tool_name,
+    unsupported protocol — those still raise, see test_runtime.py). This one
+    used to raise a raw, uncaught FileNotFoundError-flavored ExceptionGroup —
+    broadening the runtime's `except* Exception` (see runtime.py) turned it
+    into a clean result instead, consistent with every other execution-time
+    failure (McpError, broken pipe, timeout)."""
     contract = {
         "id": "stress.bad.launch",
         "wraps": {
@@ -170,8 +176,8 @@ def test_execute_with_nonexistent_launch_command_raises_clean_error():
             "launch": {"command": "definitely-not-a-real-binary-xyz-12345", "args": []},
         },
     }
-    with pytest.raises(Exception):
-        execute(contract, {})
+    result = execute(contract, {})
+    assert result.is_error is True
 
 
 def test_extremely_long_purpose_string_does_not_crash_validation(tmp_path):

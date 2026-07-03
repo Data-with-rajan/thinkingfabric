@@ -3,7 +3,7 @@ name = "thinkingfabric"
 version = "0.1.0"
 description = "Reference CLI, Registry, Planner, and MCP-wrapping Runtime for the ThinkingFabric Capability Contract standard"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"  # runtime.py uses except*/BaseExceptionGroup (3.11+ only) — caught by `ruff check`
 license = { text = "Apache-2.0" }
 dependencies = [
     "click>=8.1",
@@ -19,7 +19,7 @@ dependencies = [
 # (github.com/modelcontextprotocol/servers), not anything written for this repo.
 [project.optional-dependencies]
 examples = ["mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1"]
-dev = ["pytest>=8.0", "mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1"]
+dev = ["pytest>=8.0", "psutil>=6.0", "ruff>=0.11", "bandit>=1.8", "mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1"]
 
 [project.scripts]
 tf = "thinkingfabric.cli:main"
@@ -34,13 +34,18 @@ where = ["src"]
 [tool.setuptools.package-data]
 thinkingfabric = ["schemas/*.json"]
 
+[tool.ruff]
+target-version = "py311"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # fast default run: pytest
-# include real-network tests:    pytest -m network
-# include scale/concurrency/adversarial tests: pytest -m stress
-addopts = "-m 'not network and not stress'"
+# include real-network tests:              pytest -m network
+# include scale/concurrency/adversarial:   pytest -m stress
+# include security hardening (spawns real subprocesses, ~10-20s): pytest -m security
+addopts = "-m 'not network and not stress and not security'"
 markers = [
     "network: test requires real outbound internet access",
     "stress: heavier scale/concurrency/adversarial-input test, run explicitly",
+    "security: security hardening regression test, run explicitly",
 ]
