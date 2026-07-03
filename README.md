@@ -6,7 +6,7 @@
 
 An open operating system for portable intelligence — packaging, discovering, composing, executing, trusting, governing, and monetizing AI capabilities across any compliant runtime.
 
-**Status:** Founder Draft — Phase 1 in progress. A real, working, tested reference implementation exists (see Quickstart); it is not yet a distributed, multi-tenant, production platform — see Limitations.
+**Status:** Founder Draft — Phase 1 in progress. A real, working, tested reference implementation exists (see Quickstart), packaged as an installable wheel with a passing CI matrix across Linux/Windows/macOS; it is not yet a distributed, multi-tenant, production platform — see Limitations.
 
 ## Start here
 
@@ -86,7 +86,16 @@ Security, verified rather than assumed — every claim below has a test in `test
 - **ReDoS resistance.** The schema's `id`/`version` regex patterns were measured against adversarial 100,000-character input — linear time, no catastrophic backtracking.
 - **Static analysis: clean.** `ruff check src/ tests/` and `bandit -r src/` both report zero issues (one documented `# nosec` for a verified false positive — bandit can't see that `FastLoader` is always a Safe variant).
 
-Found and fixed during this pass, not merely claimed: a Python-version mismatch (`pyproject.toml` claimed `>=3.10` while `runtime.py` used 3.11-only syntax), a bare `except Exception: pass` narrowed to the actual expected exceptions, an `issubclass()` safety check that was silently always-false because `CSafeLoader` and `SafeLoader` are sibling classes (not related by inheritance) rather than the intended invariant, and a real (if transient) `anyio.BrokenResourceError` crash from a broken subprocess pipe that wasn't being caught alongside `McpError`.
+Found and fixed during this pass, not merely claimed: a Python-version mismatch (`pyproject.toml` claimed `>=3.10` while `runtime.py` used 3.11-only syntax), a bare `except Exception: pass` narrowed to the actual expected exceptions, an `issubclass()` safety check that was silently always-false because `CSafeLoader` and `SafeLoader` are sibling classes (not related by inheritance) rather than the intended invariant, a real (if transient) `anyio.BrokenResourceError` crash from a broken subprocess pipe that wasn't being caught alongside `McpError`, a test (`test_cli_rejects_arg_without_equals_sign`) that passed for the wrong reason because it never isolated its registry directory, and a self-healing registry-index feature that had been asserted in comments/docs but never actually exercised by a test until a coverage check called it out.
+
+## Continuous Integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) — checked, not assumed: after the first push, the full 9-way OS × Python matrix (ubuntu/windows/macos × 3.11/3.12/3.13) passed on the very first attempt, which is notable because **every line of this code had only ever been run on one Windows machine before that.** The one thing that did fail on the first CI run was a test asserting the literal wording of `https://example.com`'s page content — real external content this repo doesn't control had drifted slightly from what was seen testing locally; the underlying fetch worked correctly the whole time. Loosened to check structure instead of exact copy, verified against the live server, re-pushed, green on the second run.
+
+- **`lint`** — `ruff check` + `bandit -r src/`, zero issues.
+- **`test`** — the default + stress + security suites (this README's claims above) across all 9 OS/Python combinations.
+- **`test-network`** — the real-server tests (`mcp-server-fetch`, `github-mcp-server` via `npx`), non-blocking since they depend on external services this repo doesn't control.
+- **`build`** — `python -m build`, then installs the actual built wheel (not `pip install -e .`) into a clean environment and runs `tf --help` / `tf validate` against it — the real distribution path, not just the dev path.
 
 ## Repository layout
 
