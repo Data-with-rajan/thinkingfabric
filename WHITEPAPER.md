@@ -7,7 +7,7 @@
 
 **Describe Intelligence Once. Execute Anywhere.**
 
-> This is the canonical definition of ThinkingFabric — read this before anything else in the repo. The exploratory 18-volume founder draft that preceded this document is preserved for reference in [`ThinkingFabric_prd_volumes_archive.md`](ThinkingFabric_prd_volumes_archive.md); mine it chapter-by-chapter when writing each subsystem's detailed engineering spec (see [`ROADMAP.md`](ROADMAP.md)).
+> This is the canonical definition of ThinkingFabric — read this before anything else in the repo.
 
 ---
 

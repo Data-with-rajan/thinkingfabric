@@ -50,7 +50,6 @@ thinkingfabric/
 │   ├── test_execution_contract.py # Execution Contract schema/resolution/constraints/output-validation
 │   ├── test_a2a.py                # real A2A adapter tests (marker: a2a)
 │   └── fixtures/reverse_text_agent.py   # minimal real A2A agent (official a2a-sdk), test-only
-└── ThinkingFabric_prd_volumes_archive.md   # earlier 18-volume exploratory draft, kept for reference
 ```
 
 `RFC/`, `SDK/` (other languages), and a hosted `EXCHANGE/` will be added as each subsystem's work actually starts (per `ROADMAP.md`) — no point scaffolding empty folders before there's anything to put in them.
