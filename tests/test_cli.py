@@ -133,6 +133,35 @@ def test_plan_unreachable_min_trust_exits_nonzero(populated_registry):
     assert result.exit_code == 1
 
 
+def test_plan_rejects_capability_requiring_permissions_by_default(populated_registry):
+    """The real fix for a real gap: github-search-code.capability.yaml
+    declares permissions: [internet, github]. Without --allow-permission,
+    it must not be selectable — secure by default, not just documented."""
+    result = _run(["plan", "github.search.code", "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 1
+    assert "permissions" in result.output
+
+
+def test_plan_selects_capability_when_permissions_explicitly_allowed(populated_registry):
+    result = _run([
+        "plan", "github.search.code",
+        "--allow-permission", "internet",
+        "--allow-permission", "github",
+        "--registry-dir", str(populated_registry),
+    ])
+    assert result.exit_code == 0
+    assert "selected github.search.code" in result.output
+
+
+def test_run_refuses_capability_requiring_permissions_by_default(populated_registry):
+    """tf run must not even attempt execution — the gate fires at the
+    Planner stage, before the Runtime is ever reached."""
+    result = _run(["run", "github.search.code", "--arg", "q=test", "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 1
+    assert "permissions" in result.output
+    assert "executing" not in result.output  # never got as far as trying to run it
+
+
 def test_run_executes_real_capability_end_to_end(populated_registry):
     result = _run([
         "run", "time.convert",

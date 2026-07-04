@@ -48,6 +48,16 @@ err_console = Console(stderr=True)
 # Caught this for real while testing `tf validate` against a bad contract.
 
 
+def _print_candidates(trace) -> None:
+    """Shared by plan/run/benchmark: show why each candidate was or wasn't
+    selectable — a bare "no candidate met constraints" (the previous `run`/
+    `benchmark` behavior) doesn't tell you whether that was cost, trust, or
+    a permission the capability isn't allowed to use."""
+    for c in trace.candidates:
+        flag = "[green]OK[/green]" if c.meets_constraints else f"[red]rejected[/red] ({escape(c.rejection_reason or '')})"
+        console.print(f"  {escape(c.id)}@{escape(c.version)}  trust={c.computed_trust}  cost={c.cost_per_call_usd}  {flag}")
+
+
 def _parse_kv_args(pairs: tuple[str, ...]) -> dict:
     args = {}
     for pair in pairs:
@@ -183,17 +193,29 @@ def search(query: str, registry_dir: Path) -> None:
 @click.argument("query")
 @click.option("--max-cost", type=float, default=None)
 @click.option("--min-trust", type=float, default=None)
+@click.option(
+    "--allow-permission",
+    "allowed_permissions",
+    multiple=True,
+    help="Permission a candidate is allowed to declare (repeatable). Omit entirely to only "
+    "consider capabilities that declare no permissions at all — secure by default.",
+)
 @click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
 @click.option("--json", "as_json", is_flag=True, help="Print the Execution Trace as JSON.")
-def plan(query: str, max_cost: float | None, min_trust: float | None, registry_dir: Path, as_json: bool) -> None:
+def plan(
+    query: str,
+    max_cost: float | None,
+    min_trust: float | None,
+    allowed_permissions: tuple[str, ...],
+    registry_dir: Path,
+    as_json: bool,
+) -> None:
     """Rank registry candidates for QUERY and print the Execution Trace explaining the pick."""
-    trace = planner.plan(query, registry_dir, max_cost=max_cost, min_trust=min_trust)
+    trace = planner.plan(query, registry_dir, max_cost=max_cost, min_trust=min_trust, allowed_permissions=frozenset(allowed_permissions))
     if as_json:
         console.print_json(trace.to_json())
         return
-    for c in trace.candidates:
-        flag = "[green]OK[/green]" if c.meets_constraints else f"[red]rejected[/red] ({escape(c.rejection_reason or '')})"
-        console.print(f"  {escape(c.id)}@{escape(c.version)}  trust={c.computed_trust}  cost={c.cost_per_call_usd}  {flag}")
+    _print_candidates(trace)
     console.print()
     if trace.chosen:
         console.print(f"[bold green]{escape(trace.reason)}[/bold green]")
@@ -207,13 +229,29 @@ def plan(query: str, max_cost: float | None, min_trust: float | None, registry_d
 @click.option("--arg", "arg_pairs", multiple=True, help="key=value input argument (repeatable).")
 @click.option("--max-cost", type=float, default=None)
 @click.option("--min-trust", type=float, default=None)
+@click.option(
+    "--allow-permission",
+    "allowed_permissions",
+    multiple=True,
+    help="Permission the chosen capability is allowed to declare (repeatable). Omit entirely to "
+    "only run capabilities that declare no permissions at all — secure by default.",
+)
 @click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
-def run(query: str, arg_pairs: tuple[str, ...], max_cost: float | None, min_trust: float | None, registry_dir: Path) -> None:
+def run(
+    query: str,
+    arg_pairs: tuple[str, ...],
+    max_cost: float | None,
+    min_trust: float | None,
+    allowed_permissions: tuple[str, ...],
+    registry_dir: Path,
+) -> None:
     """Plan QUERY, then actually execute the chosen capability via its wrapped MCP server."""
-    trace = planner.plan(query, registry_dir, max_cost=max_cost, min_trust=min_trust)
-    console.print(f"[bold]{escape(trace.reason)}[/bold]")
+    trace = planner.plan(query, registry_dir, max_cost=max_cost, min_trust=min_trust, allowed_permissions=frozenset(allowed_permissions))
     if not trace.chosen:
+        _print_candidates(trace)
+        console.print(f"[bold red]{escape(trace.reason)}[/bold red]")
         raise SystemExit(1)
+    console.print(f"[bold]{escape(trace.reason)}[/bold]")
 
     arguments = _parse_kv_args(arg_pairs)
     console.print(f"executing {escape(trace.chosen['id'])}@{escape(trace.chosen['version'])} with arguments {escape(str(arguments))} ...")
@@ -228,12 +266,20 @@ def run(query: str, arg_pairs: tuple[str, ...], max_cost: float | None, min_trus
 @click.argument("query")
 @click.option("--arg", "arg_pairs", multiple=True, help="key=value input argument (repeatable).")
 @click.option("--runs", type=int, default=5, show_default=True)
+@click.option(
+    "--allow-permission",
+    "allowed_permissions",
+    multiple=True,
+    help="Permission the chosen capability is allowed to declare (repeatable). Omit entirely to "
+    "only benchmark capabilities that declare no permissions at all — secure by default.",
+)
 @click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
-def benchmark(query: str, arg_pairs: tuple[str, ...], runs: int, registry_dir: Path) -> None:
+def benchmark(query: str, arg_pairs: tuple[str, ...], runs: int, allowed_permissions: tuple[str, ...], registry_dir: Path) -> None:
     """Actually execute the chosen capability N times and report measured latency,
     compared against the contract's self-declared latency figures."""
-    trace = planner.plan(query, registry_dir)
+    trace = planner.plan(query, registry_dir, allowed_permissions=frozenset(allowed_permissions))
     if not trace.chosen:
+        _print_candidates(trace)
         console.print(f"[red]{escape(trace.reason)}[/red]")
         raise SystemExit(1)
 

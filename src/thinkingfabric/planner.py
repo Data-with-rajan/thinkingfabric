@@ -1,5 +1,22 @@
 """Planner: ranks Registry candidates against constraints and produces an
-Execution Trace explaining the decision (WHITEPAPER.md §6)."""
+Execution Trace explaining the decision (WHITEPAPER.md §6).
+
+Permission enforcement (added after a real gap was found: `permissions` in
+the schema was declared but never checked anywhere — a contract could claim
+`permissions: []` and its launched process still got full, unrestricted
+network/filesystem access identical to one that honestly declared
+`internet`). `allowed_permissions` defaults to an empty set — secure by
+default: a candidate whose contract declares ANY permission is rejected
+unless the caller explicitly allows it, the same way max_cost/min_trust
+already filter candidates. Capabilities that declare no permissions (like
+time-convert.capability.yaml) are unaffected either way, since the empty set
+is always a subset of whatever's allowed.
+
+This is a selection-time gate, not OS-level sandboxing — it stops
+ThinkingFabric from *choosing* to run something that needs more access than
+you've allowed; it can't stop a process you've explicitly allowed from
+misusing that access. See README.md "What's real vs. not yet".
+"""
 
 from __future__ import annotations
 
@@ -38,6 +55,7 @@ class ExecutionTrace:
     query: str
     max_cost: float | None
     min_trust: float | None
+    allowed_permissions: frozenset[str] = field(default_factory=frozenset)
     candidates: list[CandidateScore] = field(default_factory=list)
     chosen: dict | None = None
     reason: str = ""
@@ -45,7 +63,11 @@ class ExecutionTrace:
     def to_dict(self) -> dict:
         return {
             "query": self.query,
-            "constraints": {"max_cost": self.max_cost, "min_trust": self.min_trust},
+            "constraints": {
+                "max_cost": self.max_cost,
+                "min_trust": self.min_trust,
+                "allowed_permissions": sorted(self.allowed_permissions),
+            },
             "candidates": [c.to_dict() for c in self.candidates],
             "chosen": {"id": self.chosen["id"], "version": self.chosen["version"]} if self.chosen else None,
             "reason": self.reason,
@@ -60,9 +82,15 @@ def plan(
     registry_dir: Path = DEFAULT_REGISTRY_DIR,
     max_cost: float | None = None,
     min_trust: float | None = None,
+    allowed_permissions: frozenset[str] | set[str] = frozenset(),
 ) -> ExecutionTrace:
     """Search the registry for `query`, score and filter candidates, and pick
-    the best one — highest computed trust, tie-broken by lowest cost."""
+    the best one — highest computed trust, tie-broken by lowest cost.
+
+    `allowed_permissions` defaults to empty: a candidate declaring any
+    permission not in this set is rejected, same as failing max_cost/min_trust.
+    """
+    allowed_permissions = frozenset(allowed_permissions)
     candidates = search(query, registry_dir)
     scored: list[tuple[CandidateScore, dict]] = []
 
@@ -70,12 +98,16 @@ def plan(
         real_success_rate = history.success_rate(contract["id"], contract["version"], registry_dir)
         trust_breakdown = compute_trust(contract, history_success_rate=real_success_rate)
         cost = contract.get("economics", {}).get("cost_per_call_usd")
+        declared_permissions = set(contract.get("permissions", []) or [])
 
         reasons = []
         if max_cost is not None and cost is not None and cost > max_cost:
             reasons.append(f"cost {cost} > max_cost {max_cost}")
         if min_trust is not None and trust_breakdown.computed_score < min_trust:
             reasons.append(f"computed trust {trust_breakdown.computed_score} < min_trust {min_trust}")
+        disallowed = declared_permissions - allowed_permissions
+        if disallowed:
+            reasons.append(f"requires permissions {sorted(disallowed)} not in allowed_permissions")
 
         score = CandidateScore(
             id=contract["id"],
@@ -94,6 +126,7 @@ def plan(
             query=query,
             max_cost=max_cost,
             min_trust=min_trust,
+            allowed_permissions=allowed_permissions,
             candidates=[s for s, _ in scored],
             chosen=None,
             reason=(
@@ -109,13 +142,14 @@ def plan(
     reason = (
         f"selected {contract_key(winner_contract)}: highest computed trust "
         f"({winner_score.computed_trust:.1f}) among {len(eligible)} candidate(s) meeting constraints "
-        f"(max_cost={max_cost}, min_trust={min_trust})"
+        f"(max_cost={max_cost}, min_trust={min_trust}, allowed_permissions={sorted(allowed_permissions)})"
     )
 
     return ExecutionTrace(
         query=query,
         max_cost=max_cost,
         min_trust=min_trust,
+        allowed_permissions=allowed_permissions,
         candidates=[s for s, _ in scored],
         chosen=winner_contract,
         reason=reason,
