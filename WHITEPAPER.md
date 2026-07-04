@@ -7,7 +7,7 @@
 
 **Describe Intelligence Once. Execute Anywhere.**
 
-> This is the canonical definition of ThinkingFabric — read this before anything else in the repo. The exploratory 18-volume founder draft that preceded this document is preserved for reference in [`Thinkingfabric_prd_volumes_archive.md`](Thinkingfabric_prd_volumes_archive.md); mine it chapter-by-chapter when writing each subsystem's detailed engineering spec (see [`ROADMAP.md`](ROADMAP.md)).
+> This is the canonical definition of ThinkingFabric — read this before anything else in the repo. The exploratory 18-volume founder draft that preceded this document is preserved for reference in [`ThinkingFabric_prd_volumes_archive.md`](ThinkingFabric_prd_volumes_archive.md); mine it chapter-by-chapter when writing each subsystem's detailed engineering spec (see [`ROADMAP.md`](ROADMAP.md)).
 
 ---
 
@@ -104,7 +104,7 @@ ThinkingFabric introduces a vendor-neutral standard composed of:
 - Trust Framework
 - Developer Platform
 - Enterprise Platform
-- Marketplace
+- Intelligence Exchange
 - Governance Model
 
 Together, these create a portable ecosystem for intelligence.
@@ -152,7 +152,7 @@ Supporting all of this are:
 - Intelligence Fabric
 - Trust Services
 - Registry
-- Marketplace
+- Intelligence Exchange
 - Enterprise Governance
 
 ---
@@ -194,7 +194,7 @@ Every registry listing, CLI `inspect` command, and marketplace page renders this
 
 ### Execution Contract
 
-Defines: desired outcome, selected capabilities, runtime requirements, policies, budget, validation rules.
+The third and most concrete of ThinkingFabric's contracts, and the newest to move from "described in this whitepaper" to real: defines exactly how ONE SPECIFIC run should go — the exact capability (`intent.capability_id`, resolved directly, not searched for), the exact arguments, a cost/latency/trust ceiling for just this call (`constraints`), and a JSON Schema the actual output must satisfy to count as successful (`validation.output_schema`). Where a Behavior Contract governs an agent across a whole session, an Execution Contract is scoped to one call — the same relationship a purchase order has to a standing procurement policy. See `execution_contract.py` and [`SPEC/execution.schema.json`](SPEC/execution.schema.json); `tf execution validate/inspect/run` is the CLI surface.
 
 ### Behavior Contract
 
@@ -248,25 +248,27 @@ Composition
 Federates registries, trust, discovery, and synchronization across independent implementations — so a Planner query can be answered by any registry, not just the one it started in:
 
 ```
-       Planner
-          │
-          ▼
-Intelligence Fabric
-          │
-   ┌──────┼──────┐
-   ▼      ▼      ▼
-Registry Registry Registry
-   A       B       C
-          │
-          ▼
-   Choose Best Asset
+                    Planner
+                       │
+                       ▼
+              Intelligence Fabric
+                       │
+     ┌──────┬──────┬──────┬───────────┬────────────┐
+     ▼      ▼      ▼      ▼           ▼            ▼
+Registry Registry Registry Intelligence  Enterprise  Government
+   A       B       C        Exchange      Registry    Registry
+     │      │      │           │            │            │
+     └──────┴──────┴───────────┴────────────┴────────────┘
+                       │
+                       ▼
+                Choose Best Asset
 ```
 
-Conceptually, this is what DNS is for domain names: no registry is authoritative, but every registry speaks the same protocol.
+Conceptually, this is what DNS is for domain names: no registry is authoritative, but every registry speaks the same protocol — a plain local directory (`registry.py` today), a hosted Intelligence Exchange, an enterprise's private registry, and a government or regulated-industry registry are all just implementations of the same `RegistryBackend` interface (see ARCHITECTURE.md's "Building Blocks" — `LocalFileRegistry` is the only one that exists in code today; this is Phase 2, not built). This diagram is the concrete answer to "why does this matter more than one more tool-calling format": it's the layer where ThinkingFabric stops being a single vendor's registry and starts being internet infrastructure — no single registry, including ThinkingFabric's own, is authoritative.
 
-### Marketplace
+### Intelligence Exchange
 
-Provides discovery, publishing, licensing, monetization, analytics, benchmarking, and certification. Built on top of the Intelligence Fabric — an application on the open standard, not the standard itself.
+Renamed from "Marketplace" (see [§10](#10-intelligence-exchange--ecosystem) for why this rename was accepted, unlike the earlier Intelligence Network naming discussion — see [§21](#21-competitive-position)). A two-sided commerce layer is only part of what this building block needs to cover: it's where capabilities get **published, benchmarked, certified, shared, and composed**, not just bought and sold. Built on top of the Intelligence Fabric — an application on the open standard, not the standard itself. (Mirroring, replication, and federation of registries themselves are the Intelligence Fabric's job, not the Exchange's — see that section above; the Exchange is the commerce-and-trust layer on top, not a second federation mechanism.)
 
 ### Trust Framework
 
@@ -321,7 +323,7 @@ This lifecycle is the primary mental model developers should carry — every too
 - Enterprises
 - Governments
 - Research institutions
-- Marketplace publishers
+- Intelligence Exchange publishers
 - Runtime providers
 - Cloud providers
 
@@ -331,7 +333,7 @@ This lifecycle is the primary mental model developers should carry — every too
 |---|---|---|
 | Alex | Independent Developer | Portable intelligence — build once, run on any compliant runtime |
 | Sarah | Enterprise Architect | Governance, audit, and control over what runs inside her organization |
-| Ravi | Marketplace Publisher | A way to package, price, and earn revenue from his capabilities |
+| Ravi | Intelligence Exchange Publisher | A way to package, price, and earn revenue from his capabilities |
 | Priya | Cloud Platform Lead | A standard runtime target she can host and monetize without owning the ecosystem |
 
 ---
@@ -384,11 +386,11 @@ Organizations can also: integrate with existing identity systems, control data r
 
 ---
 
-## 10. Marketplace & Ecosystem
+## 10. Intelligence Exchange & Ecosystem
 
-The marketplace supports: free assets, commercial assets, subscriptions, usage-based pricing, bundles, collections, benchmark reports, trust profiles, publishing, and certification.
+The Intelligence Exchange supports: free assets, commercial assets, subscriptions, usage-based pricing, bundles, collections, benchmark reports, trust profiles, publishing, certification, sharing, mirroring, replication, and composition — a superset of what a two-sided buy/sell "Marketplace" implies, which is why the name changed.
 
-(Earlier drafts called this "Exchange" — kept as Marketplace here rather than introducing a second name for the same component; see the note in [§21](#21-competitive-position) about avoiding rename-driven scope creep.)
+(Earlier drafts called this "Exchange," a later pass renamed it to "Marketplace" to avoid introducing a second name for the same component, and this pass renamed it back to "Intelligence Exchange." Unlike that reversal alone would suggest, this wasn't a coin-flip: the case this time is that "Marketplace" only evokes buy/sell, while the actual scope — publish, benchmark, certify, share — is closer to what "Exchange" implies, the same reasoning [§21](#21-competitive-position) uses to explain why ThinkingFabric complements rather than competes with existing ecosystems. The earlier "Intelligence Network" naming proposal for a *different* building block, Intelligence Fabric, was declined for the opposite reason: that rename had no accompanying scope change, just a new label for the same thing.)
 
 It is an application built on the open standard — not the standard itself.
 
@@ -427,15 +429,15 @@ Commercial vendors compete on implementation, not control of the standard.
 | | Owns |
 |---|---|
 | **Foundation** | Specification, RFCs, conformance, certification, trademarks |
-| **Company** | Managed Cloud, Enterprise Edition, Marketplace, Analytics, Hosted Runtime |
+| **Company** | Managed Cloud, Enterprise Edition, Intelligence Exchange, Analytics, Hosted Runtime |
 
-The Foundation should never operate the dominant commercial marketplace — that keeps the standard vendor-neutral while still giving the company a clear, non-conflicted commercial path.
+The Foundation should never operate the dominant commercial Intelligence Exchange — that keeps the standard vendor-neutral while still giving the company a clear, non-conflicted commercial path.
 
 ---
 
 ## 14. Reference Architecture
 
-Core services include: Identity, Registry, Planner, Execution Engine, Runtime, Marketplace, Trust, Analytics, Billing, Policy, Search.
+Core services include: Identity, Registry, Planner, Execution Engine, Runtime, Intelligence Exchange, Trust, Analytics, Billing, Policy, Search.
 
 All services are modular and event-driven.
 
@@ -447,7 +449,7 @@ See [`ROADMAP.md`](ROADMAP.md) for the living, actively-updated version. Summary
 
 **Phase 1 — Foundation:** Asset format, Capability Contract schema, CLI, Local runtime, Planner, Registry — a working reference implementation of all six now exists (see the repo root [`README.md`](README.md) Quickstart); signing and publishing real contracts for popular public MCP servers are still open. Go-to-market: contribute Capability Contracts for the 20 most-installed public MCP servers first, rather than waiting for organic adoption.
 
-**Phase 2 — Ecosystem:** Capability graph, Trust, Marketplace, SDKs.
+**Phase 2 — Ecosystem:** Capability graph, Trust, Intelligence Exchange, SDKs.
 
 **Phase 3 — Enterprise:** Enterprise governance, Federation, Certification, Billing.
 

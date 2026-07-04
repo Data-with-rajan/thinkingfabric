@@ -1,0 +1,67 @@
+# Contributing to ThinkingFabric
+
+*Split out of README.md. See [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md) for the module map, [`SECURITY.md`](SECURITY.md) for security-specific details.*
+
+## Setup
+
+```bash
+pip install -e ".[dev]"
+```
+
+Installs the package in editable mode plus `pytest`, `psutil`, `ruff`, `bandit`, and the real MCP/A2A example servers/SDKs the test suite runs against.
+
+## Running tests
+
+```bash
+pytest                  # fast default suite
+pytest -m stress        # scale/concurrency/adversarial-input tests
+pytest -m security      # security hardening regression tests (spawns real subprocesses, ~10-20s)
+pytest -m network       # tests needing real outbound internet (mcp-server-fetch, github-mcp-server via npx)
+pytest -m a2a           # real A2A adapter tests (needs a2a-sdk/uvicorn, starts a real local test agent)
+```
+
+The default `pytest` run excludes `network`/`stress`/`security`/`a2a` (see `pyproject.toml`'s `addopts`) so a quick local run stays fast; all five together are what CI actually runs. Zero mocked MCP/A2A calls anywhere in the suite — every test that touches a protocol adapter talks to a real server or a real minimal test agent.
+
+## Linting and static analysis
+
+```bash
+ruff check src/ tests/
+bandit -r src/
+```
+
+Both must report zero issues before a PR is merged (one documented `# nosec` exception exists — see `_yaml.py`).
+
+## Building and verifying the distributable
+
+```bash
+python -m build
+```
+
+CI additionally installs the actual built wheel (not `pip install -e .`) into a clean environment and runs `tf --help` / `tf validate` against it — the real distribution path, not just the dev path.
+
+## Continuous Integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+
+- **`lint`** — `ruff check` + `bandit -r src/`, zero issues.
+- **`test`** — the default + stress + security suites across a 9-way OS × Python matrix (ubuntu/windows/macos × 3.11/3.12/3.13).
+- **`test-network`** — the real-server tests (`mcp-server-fetch`, `github-mcp-server` via `npx`), non-blocking since they depend on external services this repo doesn't control.
+- **`test-a2a`** — the real A2A adapter tests against `tests/fixtures/reverse_text_agent.py`; non-blocking until proven stable across more runs (real subprocess startup timing varied 3–28s locally under heavy session load).
+- **`build`** — builds and installs the real wheel, smoke-tests the CLI against it.
+
+After the first push, the full 9-way matrix passed on the first attempt — notable because every line of code had, until then, only ever run on one Windows machine. The one thing that did fail on that first run was a test asserting the literal wording of `https://example.com`'s page content, which had drifted slightly from what local testing saw; loosened to check structure instead of exact copy, verified, green on the second run.
+
+## Adding a new Capability Contract example
+
+1. Find a real, independently published MCP (or A2A) server — don't write one for this repo (`EXAMPLES/` only wraps things that already exist and are maintained elsewhere).
+2. Write the `.capability.yaml` following `SPEC/capability.schema.json`; `tf validate` it against a real launch of the server, not just against the schema — input field names in particular are worth confirming live (an earlier draft of `github-search-code.capability.yaml` had the wrong field name until this step caught it).
+3. Only declare `trust`/`quality` numbers you've actually measured (`tf benchmark`) — an invented number is worse than an absent one.
+4. Add it to the table in README.md and to whichever `conftest.py` fixtures make sense.
+
+## Adding a new Behavior Contract example
+
+Follow `EXAMPLES/research-agent.behavior.yaml`'s pattern: pick real, already-published Capability Contracts for `tools.allowed_capabilities`, and run `tf behavior validate` against a registry that actually has them published — risk-parity failures are only caught this way, not by reading the schema alone.
+
+## License
+
+Apache-2.0 (see `LICENSE`), matching `pyproject.toml`.

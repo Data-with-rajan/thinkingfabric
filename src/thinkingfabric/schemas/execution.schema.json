@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thinkingfabric.dev/schemas/execution.schema.json",
+  "title": "ThinkingFabric Execution Contract",
+  "description": "Machine-readable specification of how ONE SPECIFIC run should execute: which exact capability, what arguments, what budget/latency ceiling applies to just this call, and what the resulting output must satisfy to count as successful. Third and most concrete of ThinkingFabric's three contracts: a Capability Contract describes what a tool CAN do; a Behavior Contract constrains what an agent MAY do across a session; an Execution Contract pins down exactly how THIS ONE call SHOULD go. v0.1 draft.",
+  "type": "object",
+  "required": ["execution_id", "version", "intent"],
+  "properties": {
+    "execution_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)*$",
+      "description": "Globally unique, hierarchical id for this Execution Contract, e.g. run.morning-briefing.v1"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Semantic version of this contract, e.g. 1.0.0"
+    },
+    "description": {
+      "type": "string",
+      "description": "One human-readable sentence describing the desired outcome of this run"
+    },
+    "intent": {
+      "type": "object",
+      "required": ["capability_id", "arguments"],
+      "properties": {
+        "capability_id": {
+          "type": "string",
+          "description": "The EXACT, already-published capability id this run targets, e.g. time.convert. Not a search query or a dot-hierarchy prefix — an Execution Contract names one concrete capability, resolved via registry.get(), not ranked among candidates the way tf plan's fuzzy query is."
+        },
+        "capability_version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "description": "Optional exact version to pin to. Omit to resolve the latest published version of capability_id, same as registry.get()'s default."
+        },
+        "arguments": {
+          "type": "object",
+          "description": "The exact input arguments for this run — validated against the resolved capability's own `inputs` JSON Schema before execution, same validation `tf run --arg` triggers indirectly via the wrapped MCP server."
+        }
+      },
+      "additionalProperties": false
+    },
+    "constraints": {
+      "type": "object",
+      "description": "Budget/quality ceiling for THIS run specifically — deliberately simpler than a Behavior Contract's session-wide budget (see behavior.py), since this is a single call, not a multi-call session.",
+      "properties": {
+        "max_cost_usd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "ENFORCED before execution: the resolved capability's declared economics.cost_per_call_usd must not exceed this."
+        },
+        "max_latency_ms": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "ENFORCED post-hoc against the measured latency of the actual call — deliberately NOT used as the execution timeout itself (that would make a completed call's latency always look within budget), so a call that completes but took longer than this is recorded as a real violation, distinct from the call erroring or timing out."
+        },
+        "min_trust": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "ENFORCED before execution: the resolved capability's computed Trust Score must be at least this."
+        }
+      },
+      "additionalProperties": false
+    },
+    "validation": {
+      "type": "object",
+      "description": "Rules the actual execution output must satisfy to count as a successful run — checked AFTER execution completes, in addition to (not instead of) the underlying protocol call simply not erroring.",
+      "properties": {
+        "output_schema": {
+          "type": "object",
+          "description": "A JSON Schema fragment the resolved capability's raw output is validated against. This is new enforcement no other ThinkingFabric layer performs today: a call can succeed at the protocol level (is_error: false) and still fail THIS run's validation if the output doesn't match what was actually expected."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

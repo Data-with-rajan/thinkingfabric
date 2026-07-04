@@ -233,6 +233,70 @@ def test_behavior_run_refuses_capability_not_allowed(research_agent_behavior_pat
     assert "refused" in result.output.lower()
 
 
+def test_execution_validate_success(time_convert_run_execution_path, populated_registry):
+    result = _run(["execution", "validate", str(time_convert_run_execution_path), "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    assert "VALID" in result.output
+    assert "run.morning-briefing-time-check.v1" in result.output
+
+
+def test_execution_validate_failure_unpublished_capability(tmp_path, registry_dir):
+    import yaml
+
+    bad = tmp_path / "bad.execution.yaml"
+    bad.write_text(
+        yaml.safe_dump(
+            {
+                "execution_id": "run.bad.v1",
+                "version": "1.0.0",
+                "intent": {"capability_id": "nothing.published", "arguments": {}},
+            }
+        )
+    )
+    result = _run(["execution", "validate", str(bad), "--registry-dir", str(registry_dir)])
+    assert result.exit_code == 1
+    assert "nothing.published" in result.output
+
+
+def test_execution_inspect_renders_contract(time_convert_run_execution_path):
+    result = _run(["execution", "inspect", str(time_convert_run_execution_path)])
+    assert result.exit_code == 0
+    assert "Execution Contract" in result.output
+    assert "time.convert" in result.output
+
+
+def test_execution_run_executes_end_to_end(time_convert_run_execution_path, populated_registry):
+    result = _run(["execution", "run", str(time_convert_run_execution_path), "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    assert "succeeded" in result.output
+
+
+def test_execution_run_json_output_reflects_validation_failure(tmp_path, populated_registry):
+    import yaml
+
+    bad = tmp_path / "unsatisfiable.execution.yaml"
+    bad.write_text(
+        yaml.safe_dump(
+            {
+                "execution_id": "run.unsatisfiable.v1",
+                "version": "1.0.0",
+                "intent": {
+                    "capability_id": "time.convert",
+                    "arguments": {"source_timezone": "UTC", "time": "09:00", "target_timezone": "UTC"},
+                },
+                "validation": {"output_schema": {"type": "object", "required": ["this_field_will_never_exist"]}},
+            }
+        )
+    )
+    result = _run(["execution", "run", str(bad), "--json", "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 1
+    import json
+
+    data = json.loads(result.output)
+    assert data["succeeded"] is False
+    assert data["validation_errors"]
+
+
 def test_benchmark_reports_measured_vs_declared(populated_registry):
     result = _run([
         "benchmark", "time.convert",

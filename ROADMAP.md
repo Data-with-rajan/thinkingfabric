@@ -15,6 +15,7 @@
 - [x] A2A protocol adapter — real, using the official `a2a-sdk` (`src/thinkingfabric/runtime.py::A2aAdapter`), tested against a real agent (`tests/fixtures/reverse_text_agent.py`) since no generic reference A2A agent exists to point at
 - [x] Connection reuse for repeated calls — `tf benchmark` reuses one connection across its N runs instead of spawning fresh each time (`runtime.execute_batch`)
 - [x] Behavior Contract — real enforcement of allowed-capabilities/call-budget/timeout/permissions/risk-parity/HITL-approval on top of the Planner and Runtime (`src/thinkingfabric/behavior.py`, `tf behavior validate/inspect/run`); concept credited to [UTCD](https://github.com/Data-with-rajan/UTCD)'s "Agent Behavior Contract" layer
+- [x] Execution Contract — the third contract type: pins down one specific run's exact capability/arguments/cost/latency/trust budget and validates the real output against a declared JSON Schema (`src/thinkingfabric/execution_contract.py`, `tf execution validate/inspect/run`)
 - [ ] Publishing real contracts for popular public MCP servers (only the local `github-search-code` example exists so far — it's not yet published anywhere)
 - [ ] Long-lived Behavior Contract sessions — today a `BehaviorSession`'s call-count/timeout budget only lives for one Python process/CLI invocation (`tf behavior run` wires up exactly one call); a persisted or server-hosted session that enforces the same budget across multiple separate invocations is not built yet
 
@@ -26,7 +27,8 @@
 
 - Capability graph
 - Trust
-- Marketplace
+- Intelligence Fabric (federated registries — see ARCHITECTURE.md's diagram)
+- Intelligence Exchange (renamed from "Marketplace" — publish/benchmark/certify/share, not just buy/sell)
 - SDKs
 
 ## Phase 3 — Enterprise

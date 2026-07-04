@@ -50,7 +50,7 @@ Tools / Models / Connectors
 
 ## Reference Architecture
 
-Core services: Identity, Registry, Planner, Execution Engine, Runtime, Marketplace, Trust, Analytics, Billing, Policy, Search.
+Core services: Identity, Registry, Planner, Execution Engine, Runtime, Intelligence Exchange, Trust, Analytics, Billing, Policy, Search.
 
 All services are modular and event-driven.
 
@@ -79,22 +79,26 @@ The semantic layer the Planner walks instead of matching keywords — relationsh
 
 ## Intelligence Fabric
 
+**Not built** — a single local `LocalFileRegistry` directory is all that exists today (see "Building Blocks" below); this is the Phase 2 federation layer, drawn here in full because it's the one diagram that explains why this project is meant to be infrastructure rather than one more per-vendor registry:
+
 ```
-       Planner
-          │
-          ▼
-Intelligence Fabric
-          │
-   ┌──────┼──────┐
-   ▼      ▼      ▼
-Registry Registry Registry
-   A       B       C
-          │
-          ▼
-   Choose Best Asset
+                    Planner
+                       │
+                       ▼
+              Intelligence Fabric
+                       │
+     ┌──────┬──────┬──────┬───────────┬────────────┐
+     ▼      ▼      ▼      ▼           ▼            ▼
+Registry Registry Registry Intelligence  Enterprise  Government
+   A       B       C        Exchange      Registry    Registry
+     │      │      │           │            │            │
+     └──────┴──────┴───────────┴────────────┴────────────┘
+                       │
+                       ▼
+                Choose Best Asset
 ```
 
-Federation across independent registries — no registry is authoritative, all speak the same protocol.
+Federation across independent registries — no registry is authoritative, all speak the same protocol (the `RegistryBackend` Protocol `registry.py` already defines; only `LocalFileRegistry` implements it today). A hosted Intelligence Exchange, a private enterprise registry, and a government/regulated-industry registry are all just more implementations of that same interface, not special cases — that uniformity is what makes federation possible at all instead of needing bespoke integration per registry type.
 
 ## Trust Score
 
@@ -138,15 +142,36 @@ Marked against what actually exists in `src/thinkingfabric/` today — see READM
 - ✅ **Runtime Kernel** — `runtime.py`: `ProtocolAdapter` + `McpStdioAdapter` + `A2aAdapter`. Real, least-privilege, timeout-bounded.
 - ✅ **Trust Framework** — `trust.py`. Real: security review, publisher-verified, benchmarks, signature validity, and (once a capability has run) real execution history — not the popularity-based trust this framework explicitly rejects.
 - ✅ **Behavior Contract** — `behavior.py` + [`SPEC/behavior.schema.json`](SPEC/behavior.schema.json). Real: `tf behavior validate/inspect/run`, and `BehaviorSession` enforces `tools.allowed_capabilities`, `execution.max_tool_calls`/`timeout_seconds`/`allowed_permissions`, `risk.risk_level` (checked against every allowed capability's implied risk at construction), and `governance.hitl_required` — see the module's docstring for which of its declared fields (mission, ethics, memory_policy, data_residency, require_sandbox, logging_required) are enforced vs. declared-only. Concept credited to [UTCD](https://github.com/Data-with-rajan/UTCD)'s "Agent Behavior Contract" layer.
+- ✅ **Execution Contract** — `execution_contract.py` + [`SPEC/execution.schema.json`](SPEC/execution.schema.json). Real: `tf execution validate/inspect/run`. Resolves `intent.capability_id` via an exact registry lookup (not the Planner's fuzzy search), checks `constraints.max_cost_usd`/`min_trust` before executing, executes for real, then checks the measured latency against `constraints.max_latency_ms` and the actual output against `validation.output_schema` — every field in the schema has a real enforcement path, unlike Behavior Contract's declared-only subset.
 - ⚠️ **Intelligence Assets** — the *shape* (a Capability Contract file) is real; the broader taxonomy (Knowledge Packs, Policy Packs, Memory Packs, Connectors, Validators, Templates as distinct asset *types*) is conceptual only — only the Capability Contract type exists in code.
 - ⚠️ **Execution Engine** — what's real is direct execution via a `ProtocolAdapter` (single call, or `execute_batch` for repeated calls to one contract). The elaborate version described here — DAG scheduling, parallel task graphs, checkpointing, retry policies — is **not implemented**; there is no execution graph or scheduler.
 - ⚠️ **Execution Contract** — as its own distinct, persisted object (outcome + capabilities + policies + budget) — **not implemented**. What exists informally: the CLI's `--max-cost`/`--min-trust` flags and the arguments dict passed to `execute()`.
 - ❌ **Capability Graph** — **not implemented**. What exists instead: simple dot-hierarchy string-prefix matching in `registry.py` (`github.search` matches `github.search.code`) — real, tested, but not a graph; no relationships (depends-on, specializes, composes), no traversal, no similarity scoring.
-- ❌ **Intelligence Fabric** — **not implemented**. No federation protocol, no multi-registry synchronization; today's registry is a single local directory. Documented as Phase 2 in ROADMAP.md.
-- ❌ **Marketplace / Enterprise Governance / Billing** (Enterprise Journey above) — **not implemented**. No code exists for any of these; Phase 3/4 in ROADMAP.md.
+- ❌ **Intelligence Fabric** — **not implemented**. No federation protocol, no multi-registry synchronization; today's registry is a single local directory. See the diagram above for the concrete shape of what's missing. Documented as Phase 2 in ROADMAP.md.
+- ❌ **Intelligence Exchange / Enterprise Governance / Billing** (Enterprise Journey above) — **not implemented**. No code exists for any of these; Phase 3/4 in ROADMAP.md.
 
 ## Reference Example
 
 [`EXAMPLES/`](EXAMPLES) has three worked Capability Contracts, each wrapping a real, independently published MCP server — [`time-convert`](EXAMPLES/time-convert.capability.yaml) and [`web-fetch`](EXAMPLES/web-fetch.capability.yaml) need no credentials and are what the test suite actually executes; [`github-search-code`](EXAMPLES/github-search-code.capability.yaml) needs a GitHub token. Start from whichever is closest to what you're wrapping.
 
 [`research-agent.behavior.yaml`](EXAMPLES/research-agent.behavior.yaml) is a worked Behavior Contract restricting an agent to exactly `time-convert` and `github-search-code`, with its `risk_level` set to the honest minimum (`medium`) that both capabilities' implied risk allows — see the comments in the file for why `low` would fail `tf behavior validate`.
+
+[`time-convert-run.execution.yaml`](EXAMPLES/time-convert-run.execution.yaml) is a worked Execution Contract pinning down one specific `time.convert` call, with a cost/latency/trust ceiling and a JSON Schema its real output must satisfy.
+
+## What's Real vs. Not Yet
+
+The Building Blocks list above marks individual items; this is the same accounting read as a flat list, moved here from README.md so that file can stay a 5-minute read. See [`SECURITY.md`](SECURITY.md) for the security-specific subset of this (data exfiltration/prompt-injection/jailbreak testing and findings).
+
+**Real and tested:** schema validation, Capability Profile rendering, a computed (not just self-declared) Trust Score, a local file-based Registry, a Planner that ranks candidates by trust/cost/declared permissions/Behavior Contract allow-list and produces an inspectable Execution Trace, a Runtime that genuinely speaks the MCP protocol over stdio (and, via a second adapter, the real A2A protocol) to execute a wrapped capability, real Ed25519 signing/verification, a real execution-history log that replaces the Trust Score's old neutral placeholder with an actual measured success rate once a capability has been run, a secure-by-default permission gate, a Behavior Contract layer (`behavior.py`, `tf behavior validate/inspect/run`) enforcing allowed-capabilities/call-budget/timeout/permissions/risk-parity/HITL-approval, and an Execution Contract layer (`execution_contract.py`, `tf execution validate/inspect/run`) enforcing per-call cost/trust/latency budgets and output validation. Nothing in `EXAMPLES/` is custom-built — all three Capability Contracts wrap independently published MCP servers, and the automated test suite only exercises the two that need no credentials, with zero mocked MCP calls.
+
+**Known, deliberate gaps (not implemented, not faked):**
+- **Behavior Contract's declarative-only fields** — `mission.*`, `risk.require_sandbox`, `risk.logging_required`, `ethics.*`, `governance.memory_policy`, `governance.data_residency` are schema-validated but not checked against any real subsystem — see `behavior.py`'s module docstring / SECURITY.md for exactly why each one isn't.
+- **Behavior Contract session persistence** — a `BehaviorSession`'s call-count/timeout budget lives only for that one Python object's lifetime; `tf behavior run` wires up exactly one call per CLI invocation.
+- **Execution Contract session/history persistence** — each `tf execution run` is a one-shot resolve-validate-execute-check cycle; there's no persisted record of *which* Execution Contracts have been run beyond the shared execution-history log every capability call feeds into (`history.py`) regardless of which layer triggered it.
+- **Execution Engine's elaborate scheduling** — DAG orchestration, parallel task graphs, checkpointing, retry policies as described in the whitepaper are not implemented. What's real: direct execution via a `ProtocolAdapter`, plus `execute_batch` for repeated calls to one contract.
+- **Intelligence Fabric (federated registries)** — Phase 2+; today's registry is a local directory only. See the diagram above.
+- **Intelligence Exchange, Enterprise Governance, Billing** — no code exists for any of these; Phase 3/4 in `ROADMAP.md`.
+- **Per-call process spawn for single `tf run` calls** — still one fresh subprocess per invocation (the right default for isolation between unrelated calls); only `tf benchmark`'s repeated calls to the *same* contract reuse a connection.
+- **Remote/HTTP MCP servers** — only local `mcp` stdio servers are supported; `a2a` contracts connect to an already-running agent via `wraps.url` instead, since A2A is inherently a persistent-service protocol, not a per-call-spawned one.
+- **No `EXAMPLES/` entry for `a2a`** — deliberately, since there's no generic public A2A agent yet for users to actually point it at.
+- **`github-search-code.capability.yaml`'s authenticated call has not been run** — launching the real server, the MCP handshake, and input validation all run live (`pytest -m network`); only the final GitHub API call needs a `GITHUB_PERSONAL_ACCESS_TOKEN` this environment doesn't have.

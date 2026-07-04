@@ -7,6 +7,7 @@ GITHUB_EXAMPLE = REPO_ROOT / "EXAMPLES" / "github-search-code.capability.yaml"
 TIME_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-convert.capability.yaml"
 FETCH_EXAMPLE = REPO_ROOT / "EXAMPLES" / "web-fetch.capability.yaml"
 RESEARCH_AGENT_BEHAVIOR_EXAMPLE = REPO_ROOT / "EXAMPLES" / "research-agent.behavior.yaml"
+TIME_CONVERT_RUN_EXECUTION_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-convert-run.execution.yaml"
 
 
 @pytest.fixture
@@ -36,6 +37,13 @@ def research_agent_behavior_path() -> Path:
     (the honest minimum for allowing github.search.code's implied-medium
     permissions), so it round-trips cleanly against that fixture."""
     return RESEARCH_AGENT_BEHAVIOR_EXAMPLE
+
+
+@pytest.fixture
+def time_convert_run_execution_path() -> Path:
+    """Targets time.convert directly with a JSON Schema its real output
+    must satisfy — matches what `populated_registry` publishes."""
+    return TIME_CONVERT_RUN_EXECUTION_EXAMPLE
 
 
 @pytest.fixture

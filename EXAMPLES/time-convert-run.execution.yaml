@@ -1,0 +1,38 @@
+# Worked example: an Execution Contract pinning down one specific run of
+# time.convert — the exact arguments, a cost/latency/trust ceiling for just
+# this call, and a JSON Schema the actual output must satisfy.
+#
+# Unlike EXAMPLES/*.capability.yaml (published to the registry, selected by
+# the Planner) or EXAMPLES/research-agent.behavior.yaml (governs a whole
+# agent session), this contract names time.convert directly — there's
+# nothing to select among, only whether this one call meets its own bar.
+#
+# Validate against: ../SPEC/execution.schema.json
+
+execution_id: run.morning-briefing-time-check.v1
+version: 1.0.0
+description: Convert 09:00 UTC to Asia/Kolkata for a morning briefing, cheaply and fast.
+
+intent:
+  capability_id: time.convert
+  arguments:
+    source_timezone: UTC
+    time: "09:00"
+    target_timezone: Asia/Kolkata
+
+constraints:
+  max_cost_usd: 0.01
+  max_latency_ms: 5000
+  min_trust: 50
+
+validation:
+  output_schema:
+    type: object
+    required: [source, target, time_difference]
+    properties:
+      source:
+        type: object
+      target:
+        type: object
+      time_difference:
+        type: string

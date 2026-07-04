@@ -1,0 +1,90 @@
+# ThinkingFabric — Developer Guide
+
+*Split out of README.md: this is the module-by-module map of the actual code, for anyone extending or reading the reference implementation. For "why does this exist" see [`WHITEPAPER.md`](WHITEPAPER.md); for "what's built vs conceptual" see [`ARCHITECTURE.md`](ARCHITECTURE.md); for "how do I run the tests / submit a change" see [`CONTRIBUTING.md`](CONTRIBUTING.md).*
+
+## Repository layout
+
+```
+thinkingfabric/
+├── README.md
+├── LICENSE                         # Apache-2.0, matching pyproject.toml
+├── WHITEPAPER.md
+├── VISION.md
+├── ROADMAP.md
+├── ARCHITECTURE.md
+├── SECURITY.md
+├── DEVELOPER_GUIDE.md              # this file
+├── CONTRIBUTING.md
+├── pyproject.toml
+├── .github/workflows/ci.yml        # lint + security scan + os/python test matrix + build verification
+├── SPEC/
+│   ├── capability.schema.json
+│   ├── behavior.schema.json
+│   └── execution.schema.json
+├── EXAMPLES/
+│   ├── github-search-code.capability.yaml
+│   ├── time-convert.capability.yaml
+│   ├── web-fetch.capability.yaml
+│   ├── research-agent.behavior.yaml
+│   └── time-convert-run.execution.yaml
+├── src/thinkingfabric/            # the reference implementation (pip installable, `tf` CLI)
+│   ├── schema.py                  # load + validate contracts against the bundled schema
+│   ├── contract.py                # load contract files
+│   ├── trust.py                   # computed Trust Score (security, benchmarks, history, signature)
+│   ├── signing.py                 # real Ed25519 sign/verify
+│   ├── history.py                 # real execution-outcome log feeding trust.py's history component
+│   ├── profile.py                 # Capability Profile ("nutrition label") rendering
+│   ├── registry.py                # RegistryBackend Protocol + LocalFileRegistry + _ContractIndex
+│   ├── planner.py                 # ranks candidates, produces an Execution Trace
+│   ├── runtime.py                 # ProtocolAdapter + McpStdioAdapter + A2aAdapter — least privilege, timeout-bounded
+│   ├── behavior.py                # Behavior Contract: schema/risk-parity + BehaviorSession enforcement
+│   ├── execution_contract.py      # Execution Contract: schema/resolution/constraints + output-schema validation
+│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/benchmark/keygen/sign/verify/behavior/execution)
+│   ├── _yaml.py                   # fast + verified-safe YAML loading
+│   └── schemas/{capability,behavior,execution}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
+├── tests/                         # pytest, zero mocked MCP/A2A calls
+│   ├── test_security.py           # env allowlist, timeout+cleanup, no shell, no unsafe YAML, ReDoS
+│   ├── test_signing.py            # real sign/verify/tamper-detection round trips
+│   ├── test_history.py            # execution log recording + success-rate computation
+│   ├── test_behavior.py           # Behavior Contract schema/risk-parity/BehaviorSession enforcement
+│   ├── test_execution_contract.py # Execution Contract schema/resolution/constraints/output-validation
+│   ├── test_a2a.py                # real A2A adapter tests (marker: a2a)
+│   └── fixtures/reverse_text_agent.py   # minimal real A2A agent (official a2a-sdk), test-only
+└── ThinkingFabric_prd_volumes_archive.md   # earlier 18-volume exploratory draft, kept for reference
+```
+
+`RFC/`, `SDK/` (other languages), and a hosted `EXCHANGE/` will be added as each subsystem's work actually starts (per `ROADMAP.md`) — no point scaffolding empty folders before there's anything to put in them.
+
+## Structure (SOLID, not just claimed)
+
+- **`runtime.py`** — a `ProtocolAdapter` ABC with two implementations: `McpStdioAdapter` (local stdio, with connection-reuse via `execute_batch()`) and `A2aAdapter` (real A2A over HTTP, via `wraps.url`). Adding a third protocol means writing a new adapter and registering it in `_ADAPTERS`, not editing existing branching (Open/Closed) — this is exactly what happened going from one adapter to two.
+- **`registry.py`** — a `RegistryBackend` Protocol with one implementation (`LocalFileRegistry`); index persistence (`_ContractIndex`) is a separate class from search/match logic (Single Responsibility). A future federated/remote registry (the Intelligence Fabric, Phase 2 — see ARCHITECTURE.md's diagram) implements the same Protocol — Planner and CLI depend on the interface, not the concrete directory-of-YAML-files implementation (Dependency Inversion).
+- **`signing.py`** / **`history.py`** — each a separate, focused module (real Ed25519 signing; a real execution-outcome log) rather than folded into `trust.py`, which only consumes their results.
+- **`behavior.py`** — the Behavior Contract's own schema/validation/enforcement, kept separate from `planner.py`/`runtime.py`; it *consumes* the Planner's `allowed_capability_ids`/`allowed_permissions` gates rather than duplicating them, so the two layers stay independently testable.
+
+## The contract stack, in code
+
+Three distinct contract types exist, each with its own schema and loader, deliberately not merged into one mega-schema:
+
+| Contract | Answers | Schema | Module |
+|---|---|---|---|
+| Capability Contract | What can this tool do? | `SPEC/capability.schema.json` | `schema.py`, `contract.py` |
+| Behavior Contract | How may an agent use these tools across a session? | `SPEC/behavior.schema.json` | `behavior.py` |
+| Execution Contract | How should *this one run* go, and did it? | `SPEC/execution.schema.json` | `execution_contract.py` |
+
+The Planner and Runtime are what all three ultimately reach: a Capability Contract tells them what's possible, a Behavior Contract (via `BehaviorSession`) restricts what's allowed for a given agent across many calls, and an Execution Contract (`run_execution_contract()`) pins down and then checks the specific parameters and outcome of exactly one call — resolved by an exact `registry.get()` lookup rather than the Planner's ranked search, since it names one concrete capability rather than asking the system to choose among candidates.
+
+## CLI command reference
+
+`tf <command>` — full help via `tf --help` / `tf <command> --help`:
+
+- `validate` / `inspect` — Capability Contract schema check / Capability Profile rendering
+- `keygen` / `sign` / `verify` — Ed25519 keypair + signing + verification
+- `publish` / `list` / `search` — Registry operations
+- `plan` / `run` / `benchmark` — Planner ranking / real execution / repeated-call latency measurement
+- `behavior validate` / `behavior inspect` / `behavior run` — Behavior Contract operations (see WHITEPAPER.md's "Behavior Contract" section)
+- `execution validate` / `execution inspect` / `execution run` — Execution Contract operations (see WHITEPAPER.md's "Execution Contract" section)
+
+## Development environment
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for installing the dev extras, running the test suite (including the marker-gated stress/security/network/a2a suites), linting, and the CI pipeline.

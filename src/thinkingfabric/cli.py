@@ -14,6 +14,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from thinkingfabric import behavior as behavior_lib
+from thinkingfabric import execution_contract as execution_contract_lib
 from thinkingfabric import history, planner, registry, runtime, signing
 from thinkingfabric.contract import load_and_validate, load_contract_file
 from thinkingfabric.profile import render as render_profile
@@ -377,6 +378,71 @@ def behavior_run(path: str, query: str, arg_pairs: tuple[str, ...], registry_dir
         err_console.print(f"[red]refused[/red]: {escape(str(e))}")
         raise SystemExit(1)
     console.print(f"[bold green]result[/bold green] ({result.latency_ms:.0f}ms): {escape(str(result.output))}")
+
+
+@main.group(name="execution")
+def execution_group() -> None:
+    """Execution Contract commands — pin down exactly how one specific run should go."""
+
+
+@execution_group.command(name="validate")
+@click.argument("path", type=click.Path(exists=True))
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+def execution_validate(path: str, registry_dir: Path) -> None:
+    """Validate an Execution Contract: schema, that intent.capability_id is
+    published, and that its declared cost/trust meet constraints.max_cost_usd/min_trust."""
+    try:
+        contract = execution_contract_lib.load_and_validate(path, registry_dir)
+    except execution_contract_lib.ExecutionContractError as e:
+        err_console.print(f"[red]INVALID[/red] {escape(path)}")
+        for msg in e.errors:
+            err_console.print(f"  - {escape(msg)}")
+        raise SystemExit(1)
+    console.print(f"[green]VALID[/green] {escape(path)} ({escape(contract['execution_id'])}@{escape(contract['version'])})")
+
+
+@execution_group.command(name="inspect")
+@click.argument("path", type=click.Path(exists=True))
+def execution_inspect(path: str) -> None:
+    """Render an Execution Contract."""
+    contract = execution_contract_lib.load_execution_contract_file(path)
+    execution_contract_lib.validate_schema(contract)
+    console.print(execution_contract_lib.render(contract))
+
+
+@execution_group.command(name="run")
+@click.argument("path", type=click.Path(exists=True))
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--json", "as_json", is_flag=True, help="Print the result as JSON.")
+def execution_run(path: str, registry_dir: Path, as_json: bool) -> None:
+    """Resolve, validate, and actually execute an Execution Contract, then
+    check the measured latency and validation.output_schema against what
+    actually happened — not just whether the protocol call errored."""
+    try:
+        contract = execution_contract_lib.load_and_validate(path, registry_dir)
+    except execution_contract_lib.ExecutionContractError as e:
+        err_console.print(f"[red]INVALID[/red] {escape(path)}")
+        for msg in e.errors:
+            err_console.print(f"  - {escape(msg)}")
+        raise SystemExit(1)
+
+    outcome = execution_contract_lib.run_execution_contract(contract, registry_dir)
+    if as_json:
+        console.print_json(outcome.to_json())
+        if not outcome.succeeded:
+            raise SystemExit(1)
+        return
+
+    console.print(f"result ({outcome.result.latency_ms:.0f}ms): {escape(str(outcome.result.output))}")
+    if outcome.latency_violation:
+        console.print(f"[red]{escape(outcome.latency_violation)}[/red]")
+    for err in outcome.validation_errors:
+        console.print(f"[red]validation failed: {escape(err)}[/red]")
+    if outcome.succeeded:
+        console.print("[bold green]succeeded[/bold green]")
+    else:
+        console.print("[bold red]did not meet this run's own success criteria[/bold red]")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
