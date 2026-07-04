@@ -347,6 +347,47 @@ def test_swarm_run_json_output(time_relay_swarm_path, populated_registry):
     assert payloads[1]["step"] == "relay_back"
 
 
+def test_graph_show_renders_dependency_tree_with_no_dependencies(populated_registry):
+    result = _run(["graph", "show", "time.convert", "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    assert "time.convert" in result.output
+
+
+def test_graph_show_marks_missing_dependency(registry_dir):
+    import yaml
+
+    src_dir = registry_dir.parent / "sources"
+    src_dir.mkdir(exist_ok=True)
+    path = src_dir / "a.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "id": "test.a",
+                "version": "1.0.0",
+                "publisher": "p",
+                "purpose": "x",
+                "capabilities": ["test.a"],
+                "inputs": {"type": "object"},
+                "outputs": {"type": "object"},
+                "dependencies": ["nothing.published"],
+            }
+        )
+    )
+    from thinkingfabric import registry as registry_module
+
+    registry_module.publish(path, registry_dir)
+
+    result = _run(["graph", "show", "test.a", "--registry-dir", str(registry_dir)])
+    assert result.exit_code == 0
+    assert "nothing.published" in result.output
+    assert "MISSING" in result.output
+
+
+def test_graph_show_unknown_capability_fails_cleanly(registry_dir):
+    result = _run(["graph", "show", "nothing.here", "--registry-dir", str(registry_dir)])
+    assert result.exit_code == 1
+
+
 def test_benchmark_reports_measured_vs_declared(populated_registry):
     result = _run([
         "benchmark", "time.convert",

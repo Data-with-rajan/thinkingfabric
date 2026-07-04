@@ -16,6 +16,13 @@ This is a selection-time gate, not OS-level sandboxing — it stops
 ThinkingFabric from *choosing* to run something that needs more access than
 you've allowed; it can't stop a process you've explicitly allowed from
 misusing that access. See README.md "What's real vs. not yet".
+
+Dependency enforcement (capability_graph.py): another real gap found the
+same way permissions was — `dependencies` has always been a schema field,
+and nothing ever checked whether the ids it names actually resolve to
+anything published. A candidate declaring a dependency on a capability
+that doesn't exist in the registry is now rejected, same tier as failing
+cost/trust/permissions — not a separate opt-in check.
 """
 
 from __future__ import annotations
@@ -24,7 +31,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from thinkingfabric import history
+from thinkingfabric import capability_graph, history
 from thinkingfabric.contract import contract_key
 from thinkingfabric.registry import DEFAULT_REGISTRY_DIR, LocalFileRegistry, RegistryBackend
 from thinkingfabric.trust import compute_trust
@@ -131,6 +138,9 @@ def plan(
             reasons.append(f"requires permissions {sorted(disallowed)} not in allowed_permissions")
         if allowed_capability_ids is not None and contract["id"] not in allowed_capability_ids:
             reasons.append(f"id '{contract['id']}' not in Behavior Contract's allowed_capabilities")
+        missing_deps = capability_graph.missing_dependencies(contract, backend)
+        if missing_deps:
+            reasons.append(f"declared dependencies not found in registry: {missing_deps}")
 
         score = CandidateScore(
             id=contract["id"],

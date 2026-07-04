@@ -44,6 +44,7 @@ thinkingfabric/
 │   ├── behavior.py                # Behavior Contract: schema/risk-parity + BehaviorSession enforcement
 │   ├── execution_contract.py      # Execution Contract: schema/resolution/constraints + output-schema validation
 │   ├── swarm.py                   # Swarm Contract: multi-BehaviorSession pipeline + {{step.field}} output-to-input handoff
+│   ├── capability_graph.py        # real dependency resolution + cycle detection over the `dependencies` field
 │   ├── registry_server.py         # Intelligence Fabric first slice: real HTTP registry server (stdlib http.server)
 │   ├── registry_remote.py         # RemoteRegistry — the RegistryBackend client half (stdlib urllib)
 │   ├── sandbox.py                 # wraps.resource_limits: real memory/CPU-time caps (POSIX ulimit / Windows Job Objects)
@@ -60,6 +61,7 @@ thinkingfabric/
 │   ├── test_registry_remote.py    # real HTTP registry server/client round trips + a federated plan-then-run
 │   ├── test_sandbox.py            # real memory/CPU-time enforcement (kills an over-budget process for real)
 │   ├── test_swarm.py              # real two-agent pipeline with genuine output-to-input value handoff
+│   ├── test_capability_graph.py   # real dependency resolution/cycle detection + Planner rejection enforcement
 │   ├── test_a2a.py                # real A2A adapter tests (marker: a2a)
 │   └── fixtures/reverse_text_agent.py   # minimal real A2A agent (official a2a-sdk), test-only
 ```
@@ -102,6 +104,7 @@ The Planner and Runtime are what all three ultimately reach: a Capability Contra
 - `execution validate` / `execution inspect` / `execution run` — Execution Contract operations (see WHITEPAPER.md's "Execution Contract" section)
 - `swarm validate` / `swarm inspect` / `swarm run` — Swarm Contract operations: a fixed multi-agent pipeline with real output-to-input handoff (see WHITEPAPER.md's "Swarm Contract" section)
 - `registry-server start` — run a real HTTP registry server (`--registry-dir`/`--host`/`--port`); `publish`/`search`/`plan`/`run` all accept `--registry-url` instead of `--registry-dir` to talk to one
+- `graph show <capability_id>` — render the real dependency tree (missing dependencies and cycles both flagged); the Planner now rejects any candidate whose declared `dependencies` don't resolve in the registry
 
 ## Full command walkthrough
 

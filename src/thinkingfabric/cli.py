@@ -14,6 +14,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from thinkingfabric import behavior as behavior_lib
+from thinkingfabric import capability_graph
 from thinkingfabric import execution_contract as execution_contract_lib
 from thinkingfabric import history, planner, registry, runtime, signing
 from thinkingfabric import swarm as swarm_lib
@@ -565,6 +566,49 @@ def swarm_run(path: str, registry_dir: Path, as_json: bool) -> None:
 
     if any_error:
         raise SystemExit(1)
+
+
+@main.group(name="graph")
+def graph_group() -> None:
+    """Capability Graph commands — real dependency resolution over the `dependencies` field."""
+
+
+@graph_group.command(name="show")
+@click.argument("capability_id")
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+def graph_show(capability_id: str, registry_dir: Path) -> None:
+    """Render CAPABILITY_ID's real dependency tree — declared dependencies
+    that don't resolve to anything published are marked missing, the same
+    check the Planner now enforces before selecting a candidate."""
+    from rich.tree import Tree
+
+    all_contracts = registry.list_all(registry_dir)
+    by_id = {c["id"]: c for c in all_contracts}
+    graph = capability_graph.build_dependency_graph(all_contracts)
+    cycles = capability_graph.detect_cycles(graph)
+
+    if capability_id not in by_id:
+        err_console.print(f"[red]no published capability[/red] '{escape(capability_id)}' in {escape(str(registry_dir))}")
+        raise SystemExit(1)
+
+    def _add_children(tree: "Tree", node_id: str, ancestors: frozenset[str]) -> None:
+        for dep_id in graph.get(node_id, []):
+            if dep_id in ancestors:
+                tree.add(f"[red]{escape(dep_id)} (cycle — stopping here)[/red]")
+            elif not registry.search(dep_id, registry_dir):
+                tree.add(f"[red]{escape(dep_id)} (MISSING — not published)[/red]")
+            else:
+                branch = tree.add(escape(dep_id))
+                _add_children(branch, dep_id, ancestors | {node_id})
+
+    root = Tree(escape(capability_id))
+    _add_children(root, capability_id, frozenset())
+    console.print(root)
+
+    if cycles:
+        console.print("[red]cycles detected in the published registry:[/red]")
+        for cycle in cycles:
+            console.print(f"  {' -> '.join(escape(c) for c in cycle)}")
 
 
 if __name__ == "__main__":

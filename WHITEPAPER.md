@@ -244,7 +244,7 @@ Responsibilities: isolation, memory injection, knowledge loading, policy enforce
 
 ### Capability Graph
 
-The semantic layer connecting every capability, package, and outcome. This is what makes discovery search-based instead of folder-based, and lets the Planner walk relationships (depends-on, specializes, composes) instead of matching keywords.
+The semantic layer connecting every capability, package, and outcome. This is what makes discovery search-based instead of folder-based, and lets the Planner walk relationships (depends-on, specializes, composes) instead of matching keywords. The `depends-on` relationship is real today: `capability_graph.py` walks a Capability Contract's `dependencies` field, the Planner rejects a candidate whose declared dependencies don't resolve to anything published (the same enforcement tier as cost/trust/permissions — a real gap, since this field existed in the schema from the start with nothing ever checking it), and `tf graph show` renders the real dependency tree. `specializes`/`composes` and graph-based (rather than string-prefix) discovery remain conceptual — see ARCHITECTURE.md's Building Blocks.
 
 ```
 Capability Graph
