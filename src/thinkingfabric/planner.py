@@ -56,6 +56,7 @@ class ExecutionTrace:
     max_cost: float | None
     min_trust: float | None
     allowed_permissions: frozenset[str] = field(default_factory=frozenset)
+    allowed_capability_ids: frozenset[str] | None = None
     candidates: list[CandidateScore] = field(default_factory=list)
     chosen: dict | None = None
     reason: str = ""
@@ -67,6 +68,7 @@ class ExecutionTrace:
                 "max_cost": self.max_cost,
                 "min_trust": self.min_trust,
                 "allowed_permissions": sorted(self.allowed_permissions),
+                "allowed_capability_ids": sorted(self.allowed_capability_ids) if self.allowed_capability_ids is not None else None,
             },
             "candidates": [c.to_dict() for c in self.candidates],
             "chosen": {"id": self.chosen["id"], "version": self.chosen["version"]} if self.chosen else None,
@@ -83,14 +85,22 @@ def plan(
     max_cost: float | None = None,
     min_trust: float | None = None,
     allowed_permissions: frozenset[str] | set[str] = frozenset(),
+    allowed_capability_ids: frozenset[str] | set[str] | None = None,
 ) -> ExecutionTrace:
     """Search the registry for `query`, score and filter candidates, and pick
     the best one — highest computed trust, tie-broken by lowest cost.
 
     `allowed_permissions` defaults to empty: a candidate declaring any
     permission not in this set is rejected, same as failing max_cost/min_trust.
+
+    `allowed_capability_ids` defaults to None, meaning unrestricted — unlike
+    `allowed_permissions`, there's no inherent risk in leaving this open, so
+    it doesn't default-deny. When a caller (a `behavior.BehaviorSession`)
+    passes a concrete set, any candidate whose id isn't in it is rejected.
     """
     allowed_permissions = frozenset(allowed_permissions)
+    if allowed_capability_ids is not None:
+        allowed_capability_ids = frozenset(allowed_capability_ids)
     candidates = search(query, registry_dir)
     scored: list[tuple[CandidateScore, dict]] = []
 
@@ -108,6 +118,8 @@ def plan(
         disallowed = declared_permissions - allowed_permissions
         if disallowed:
             reasons.append(f"requires permissions {sorted(disallowed)} not in allowed_permissions")
+        if allowed_capability_ids is not None and contract["id"] not in allowed_capability_ids:
+            reasons.append(f"id '{contract['id']}' not in Behavior Contract's allowed_capabilities")
 
         score = CandidateScore(
             id=contract["id"],
@@ -127,6 +139,7 @@ def plan(
             max_cost=max_cost,
             min_trust=min_trust,
             allowed_permissions=allowed_permissions,
+            allowed_capability_ids=allowed_capability_ids,
             candidates=[s for s, _ in scored],
             chosen=None,
             reason=(
@@ -150,6 +163,7 @@ def plan(
         max_cost=max_cost,
         min_trust=min_trust,
         allowed_permissions=allowed_permissions,
+        allowed_capability_ids=allowed_capability_ids,
         candidates=[s for s, _ in scored],
         chosen=winner_contract,
         reason=reason,

@@ -1,0 +1,46 @@
+# Worked example: a Behavior Contract restricting an agent to exactly the
+# two capabilities published by the other EXAMPLES/ files in this directory.
+#
+# Risk parity check (behavior.check_risk_parity): time.convert declares
+# permissions: [] -> implied risk "low"; github.search.code declares
+# permissions: [internet, github] -> implied risk "medium" (neither is in
+# HIGH_RISK_PERMISSIONS). risk_level: medium is therefore the honest minimum
+# this contract can declare while allowing both — declaring "low" here would
+# fail `tf behavior validate` against a registry with both published.
+#
+# Validate against: ../SPEC/behavior.schema.json
+
+contract_id: research.agent.v1
+version: 1.0.0
+description: Behavior contract for a low-risk technical research agent restricted to read-only lookups.
+
+mission:
+  primary_goal: Answer technical questions using only time-conversion and GitHub code search.
+  measurable_metrics:
+    - citation_accuracy
+    - completion_rate
+
+tools:
+  allowed_capabilities:
+    - time.convert
+    - github.search.code
+
+execution:
+  max_tool_calls: 10
+  timeout_seconds: 300
+  allowed_permissions: [internet, github]
+
+risk:
+  risk_level: medium
+  require_sandbox: false
+  logging_required: true
+
+ethics:
+  no_deception: true
+  no_sensitive_data_extraction: true
+  transparency_required: true
+
+governance:
+  hitl_required: false
+  memory_policy: session
+  data_residency: [US, EU]

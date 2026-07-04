@@ -138,3 +138,28 @@ def test_execution_trace_records_allowed_permissions(registry_dir):
     assert trace.allowed_permissions == frozenset({"internet", "github"})
     data = trace.to_dict()
     assert sorted(data["constraints"]["allowed_permissions"]) == ["github", "internet"]
+
+
+def test_allowed_capability_ids_defaults_to_unrestricted(registry_dir):
+    """Unlike allowed_permissions, omitting allowed_capability_ids entirely
+    must not restrict anything — existing callers (plain `tf plan`/`tf run`
+    with no Behavior Contract involved) must keep working exactly as before."""
+    _publish_inline(registry_dir, CHEAP_LOW_TRUST, "cheap.yaml")
+    trace = planner.plan("test.synthetic.ranking", registry_dir)
+    assert trace.chosen is not None
+    assert trace.allowed_capability_ids is None
+
+
+def test_allowed_capability_ids_rejects_id_not_in_set(registry_dir):
+    _publish_inline(registry_dir, CHEAP_LOW_TRUST, "cheap.yaml")
+    trace = planner.plan("test.synthetic.ranking", registry_dir, allowed_capability_ids={"some.other.id"})
+    assert trace.chosen is None
+    assert "not in Behavior Contract's allowed_capabilities" in trace.candidates[0].rejection_reason
+
+
+def test_allowed_capability_ids_selects_id_in_set(registry_dir):
+    _publish_inline(registry_dir, CHEAP_LOW_TRUST, "cheap.yaml")
+    trace = planner.plan("test.synthetic.ranking", registry_dir, allowed_capability_ids={"test.synthetic.ranking"})
+    assert trace.chosen is not None
+    data = trace.to_dict()
+    assert data["constraints"]["allowed_capability_ids"] == ["test.synthetic.ranking"]

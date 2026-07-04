@@ -1,0 +1,199 @@
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from thinkingfabric import behavior
+from thinkingfabric.contract import contract_key
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_bundled_schema_matches_spec_source_of_truth():
+    """Same guard as test_schema.py's capability-schema equivalent — keeps
+    the package's bundled copy from silently drifting from the canonical
+    SPEC/behavior.schema.json."""
+    spec_path = REPO_ROOT / "SPEC" / "behavior.schema.json"
+    assert json.loads(spec_path.read_text()) == behavior.load_schema()
+
+
+def test_valid_behavior_contract_passes_schema(research_agent_behavior_path):
+    contract = yaml.safe_load(research_agent_behavior_path.read_text())
+    behavior.validate_schema(contract)  # should not raise
+
+
+def test_missing_required_fields_rejected():
+    with pytest.raises(behavior.BehaviorContractError) as exc_info:
+        behavior.validate_schema({"contract_id": "x.y", "version": "1.0.0"})
+    errors = "\n".join(exc_info.value.errors)
+    assert "tools" in errors
+    assert "execution" in errors
+    assert "risk" in errors
+    assert "governance" in errors
+
+
+def test_implied_risk_level_none_declared_is_low():
+    assert behavior.implied_risk_level({"permissions": []}) == "low"
+
+
+def test_implied_risk_level_network_permission_is_medium():
+    assert behavior.implied_risk_level({"permissions": ["internet", "github"]}) == "medium"
+
+
+def test_implied_risk_level_filesystem_permission_is_high():
+    assert behavior.implied_risk_level({"permissions": ["filesystem"]}) == "high"
+
+
+def test_resolve_allowed_capabilities_raises_for_unpublished_entry(registry_dir):
+    contract = {"tools": {"allowed_capabilities": ["nothing.published"]}}
+    with pytest.raises(behavior.BehaviorContractError) as exc_info:
+        behavior.resolve_allowed_capabilities(contract, registry_dir)
+    assert "nothing.published" in exc_info.value.errors[0]
+
+
+def test_resolve_allowed_capabilities_supports_prefix_match(populated_registry):
+    contract = {"tools": {"allowed_capabilities": ["github.search"]}}
+    resolved = behavior.resolve_allowed_capabilities(contract, populated_registry)
+    assert [contract_key(c) for c in resolved] == ["github.search.code@1.0.0"]
+
+
+def test_check_risk_parity_passes_for_research_agent_example(research_agent_behavior_path, populated_registry):
+    contract = yaml.safe_load(research_agent_behavior_path.read_text())
+    resolved = behavior.resolve_allowed_capabilities(contract, populated_registry)
+    behavior.check_risk_parity(contract, resolved)  # should not raise
+
+
+def test_check_risk_parity_rejects_low_ceiling_for_medium_risk_capability(populated_registry):
+    """github.search.code declares permissions [internet, github] -> implied
+    'medium'. A contract claiming risk_level: low while allowing it must be
+    rejected — this is the real fix UTCD calls Risk Inheritance."""
+    contract = {
+        "tools": {"allowed_capabilities": ["github.search.code"]},
+        "risk": {"risk_level": "low"},
+    }
+    resolved = behavior.resolve_allowed_capabilities(contract, populated_registry)
+    with pytest.raises(behavior.BehaviorContractError) as exc_info:
+        behavior.check_risk_parity(contract, resolved)
+    assert "github.search.code" in exc_info.value.errors[0]
+    assert "medium" in exc_info.value.errors[0]
+
+
+def test_load_and_validate_end_to_end(research_agent_behavior_path, populated_registry):
+    contract = behavior.load_and_validate(research_agent_behavior_path, populated_registry)
+    assert contract["contract_id"] == "research.agent.v1"
+
+
+def test_load_and_validate_raises_for_missing_capability(tmp_path, populated_registry):
+    bad = tmp_path / "bad.behavior.yaml"
+    bad.write_text(
+        yaml.safe_dump(
+            {
+                "contract_id": "bad.v1",
+                "version": "1.0.0",
+                "tools": {"allowed_capabilities": ["nothing.published"]},
+                "execution": {"max_tool_calls": 1, "timeout_seconds": 10},
+                "risk": {"risk_level": "low"},
+                "governance": {"hitl_required": False},
+            }
+        )
+    )
+    with pytest.raises(behavior.BehaviorContractError):
+        behavior.load_and_validate(bad, populated_registry)
+
+
+# --- BehaviorSession: real enforcement, real execution, no mocks ---
+
+
+def _time_only_contract(**overrides) -> dict:
+    contract = {
+        "contract_id": "time.only.v1",
+        "version": "1.0.0",
+        "tools": {"allowed_capabilities": ["time.convert"]},
+        "execution": {"max_tool_calls": 2, "timeout_seconds": 60},
+        "risk": {"risk_level": "low"},
+        "governance": {"hitl_required": False},
+    }
+    contract.update(overrides)
+    return contract
+
+
+def test_behavior_session_executes_allowed_capability_for_real(populated_registry):
+    session = behavior.BehaviorSession(_time_only_contract(), registry_dir=populated_registry)
+    result = session.run("time.convert", {"source_timezone": "UTC", "time": "09:00", "target_timezone": "UTC"})
+    assert not result.is_error
+    assert session.calls_made == 1
+
+
+def test_behavior_session_refuses_capability_not_in_allowed_list(populated_registry):
+    session = behavior.BehaviorSession(_time_only_contract(), registry_dir=populated_registry)
+    with pytest.raises(behavior.BehaviorViolation, match="no allowed capability"):
+        session.run("github.search.code", {"q": "test"})
+    assert session.calls_made == 0
+
+
+def test_behavior_session_enforces_max_tool_calls(populated_registry):
+    session = behavior.BehaviorSession(_time_only_contract(execution={"max_tool_calls": 1, "timeout_seconds": 60}), registry_dir=populated_registry)
+    session.run("time.convert", {"source_timezone": "UTC", "time": "09:00", "target_timezone": "UTC"})
+    with pytest.raises(behavior.BehaviorViolation, match="max_tool_calls budget"):
+        session.run("time.convert", {"source_timezone": "UTC", "time": "10:00", "target_timezone": "UTC"})
+
+
+def test_behavior_session_enforces_timeout_seconds(populated_registry):
+    """Simulate elapsed time deterministically (no real sleep) rather than
+    waiting out a real timeout — same reasoning as this project's other
+    timing-sensitive tests: real sleeps under a slow/loaded CI runner are
+    flaky in both directions."""
+    session = behavior.BehaviorSession(_time_only_contract(execution={"max_tool_calls": 10, "timeout_seconds": 5}), registry_dir=populated_registry)
+    session._started_at -= 10  # pretend 10s have already elapsed against a 5s budget
+    with pytest.raises(behavior.BehaviorViolation, match="timeout_seconds budget"):
+        session.run("time.convert", {"source_timezone": "UTC", "time": "09:00", "target_timezone": "UTC"})
+
+
+def test_behavior_session_enforces_hitl_required_without_approval(populated_registry):
+    session = behavior.BehaviorSession(_time_only_contract(governance={"hitl_required": True}), registry_dir=populated_registry)
+    with pytest.raises(behavior.BehaviorViolation, match="human-in-the-loop"):
+        session.run("time.convert", {"source_timezone": "UTC", "time": "09:00", "target_timezone": "UTC"})
+
+
+def test_behavior_session_hitl_required_with_approval_callback_returning_false(populated_registry):
+    session = behavior.BehaviorSession(
+        _time_only_contract(governance={"hitl_required": True}), registry_dir=populated_registry, approve=lambda cap_id, args: False
+    )
+    with pytest.raises(behavior.BehaviorViolation, match="human-in-the-loop"):
+        session.run("time.convert", {"source_timezone": "UTC", "time": "09:00", "target_timezone": "UTC"})
+
+
+def test_behavior_session_hitl_required_with_approval_callback_returning_true(populated_registry):
+    session = behavior.BehaviorSession(
+        _time_only_contract(governance={"hitl_required": True}), registry_dir=populated_registry, approve=lambda cap_id, args: True
+    )
+    result = session.run("time.convert", {"source_timezone": "UTC", "time": "09:00", "target_timezone": "UTC"})
+    assert not result.is_error
+    assert session.calls_made == 1
+
+
+def test_behavior_session_forwards_allowed_permissions_to_planner(research_agent_behavior_path, populated_registry):
+    """research-agent.behavior.yaml declares allowed_permissions: [internet,
+    github] — without that forwarding, github.search.code (which declares
+    those exact permissions) would be rejected by the Planner's own
+    secure-by-default permission gate, same as if `tf run` were called with
+    no --allow-permission flags at all."""
+    contract = yaml.safe_load(research_agent_behavior_path.read_text())
+    session = behavior.BehaviorSession(contract, registry_dir=populated_registry)
+    trace = session.plan("github.search.code")
+    assert trace.chosen is not None
+    assert trace.chosen["id"] == "github.search.code"
+
+
+def test_behavior_session_rejects_contract_that_fails_risk_parity(populated_registry):
+    bad_contract = {
+        "contract_id": "too.permissive.v1",
+        "version": "1.0.0",
+        "tools": {"allowed_capabilities": ["github.search.code"]},
+        "execution": {"max_tool_calls": 5, "timeout_seconds": 60},
+        "risk": {"risk_level": "low"},  # implied risk is "medium" — should fail at construction
+        "governance": {"hitl_required": False},
+    }
+    with pytest.raises(behavior.BehaviorContractError):
+        behavior.BehaviorSession(bad_contract, registry_dir=populated_registry)

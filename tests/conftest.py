@@ -6,6 +6,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 GITHUB_EXAMPLE = REPO_ROOT / "EXAMPLES" / "github-search-code.capability.yaml"
 TIME_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-convert.capability.yaml"
 FETCH_EXAMPLE = REPO_ROOT / "EXAMPLES" / "web-fetch.capability.yaml"
+RESEARCH_AGENT_BEHAVIOR_EXAMPLE = REPO_ROOT / "EXAMPLES" / "research-agent.behavior.yaml"
 
 
 @pytest.fixture
@@ -26,6 +27,15 @@ def fetch_example_path() -> Path:
     """Wraps the real, officially published `mcp-server-fetch` — needs network
     but no credentials. Used only by tests explicitly marked `network`."""
     return FETCH_EXAMPLE
+
+
+@pytest.fixture
+def research_agent_behavior_path() -> Path:
+    """Allows exactly time.convert + github.search.code — matches what
+    `populated_registry` publishes, and is deliberately risk_level: medium
+    (the honest minimum for allowing github.search.code's implied-medium
+    permissions), so it round-trips cleanly against that fixture."""
+    return RESEARCH_AGENT_BEHAVIOR_EXAMPLE
 
 
 @pytest.fixture

@@ -15,6 +15,7 @@ An open operating system for portable intelligence — packaging, discovering, c
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — system diagrams, building blocks, asset lifecycle.
 - [`ROADMAP.md`](ROADMAP.md) — phases and success metrics, updated as we go.
 - [`SPEC/capability.schema.json`](SPEC/capability.schema.json) — the Capability Contract schema.
+- [`SPEC/behavior.schema.json`](SPEC/behavior.schema.json) — the Behavior Contract schema (governs how an agent may use Capability Contracts).
 - [`EXAMPLES/`](EXAMPLES) — three contracts, each wrapping a **real, independently published MCP server** — nothing custom-built for this repo. See below.
 
 ## Examples
@@ -26,6 +27,8 @@ An open operating system for portable intelligence — packaging, discovering, c
 | `github-search-code.capability.yaml` | `@modelcontextprotocol/server-github` (deprecated npm reference server — see the file's header comment) | `npx`; a `GITHUB_PERSONAL_ACCESS_TOKEN` is only needed for the final authenticated call | launch + handshake + input validation run live in `pytest -m network`; the authenticated call itself is not — see Limitations |
 
 Install the example servers with `pip install -e ".[examples]"`.
+
+[`research-agent.behavior.yaml`](EXAMPLES/research-agent.behavior.yaml) is a worked Behavior Contract restricting an agent to exactly `time-convert` and `github-search-code` — see "Behavior Contract" below.
 
 ## Quickstart
 
@@ -77,9 +80,28 @@ A real gap, found by directly checking rather than assuming: `permissions` was a
 
 **What this is not:** a selection-time gate, not OS-level sandboxing. It stops the Planner from *choosing* to run something that declares more access than you've allowed — it can't stop a process you've explicitly allowed from misusing that access (no seccomp, no network namespace, no filesystem jail). Real protection against a genuinely malicious binary still requires OS-level sandboxing, which is not implemented.
 
+### Behavior Contract
+
+A Capability Contract describes what a tool *can* do; a Behavior Contract constrains what an agent *may* do with the tools available to it — which ones it's allowed to select, how many times and for how long, the risk ceiling it must stay under, and whether high-impact calls need a human to approve them first. The concept (and name) comes from a related open project, [UTCD](https://github.com/Data-with-rajan/UTCD)'s "Agent Behavior Contract" (ABC) layer.
+
+```bash
+tf behavior validate EXAMPLES/research-agent.behavior.yaml --registry-dir <your-registry>
+tf behavior inspect EXAMPLES/research-agent.behavior.yaml
+tf behavior run EXAMPLES/research-agent.behavior.yaml time.convert --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=Asia/Kolkata
+```
+
+Real enforcement, not just a declared schema (see `behavior.py`'s module docstring for the exact split):
+- **`tools.allowed_capabilities`** — the Planner (`allowed_capability_ids`) only considers capability ids this contract lists.
+- **`execution.max_tool_calls` / `timeout_seconds`** — a `BehaviorSession` refuses further execution once either budget is spent.
+- **`execution.allowed_permissions`** — forwarded straight into the Planner's existing permission gate above.
+- **`risk.risk_level`** — checked once at construction: every allowed capability's *implied* risk (derived from its declared `permissions` — see `implied_risk_level`) must not exceed this ceiling. Declaring `low` while allowing `github.search.code` (implied `medium`) fails validation — Risk Inheritance, the same rule UTCD's ABC spec names.
+- **`governance.hitl_required`** — `BehaviorSession.run()` refuses to execute unless given an `approve` callback that returns `True` for that call (`tf behavior run --approve`).
+
+Declared only, not enforced — no subsystem exists yet to check them against: `mission.*` (descriptive), `risk.require_sandbox` (no sandboxing layer), `risk.logging_required` (history is always recorded regardless), `ethics.*` (intent can't be verified from a schema field), `governance.memory_policy` (no memory layer exists), `governance.data_residency` (no Capability Contract field records where a wrapped server processes data).
+
 ## What's real vs. not yet
 
-**Real and tested:** schema validation, Capability Profile rendering, a computed (not just self-declared) Trust Score, a local file-based Registry, a Planner that ranks candidates by trust/cost/**declared permissions** and produces an inspectable Execution Trace, a Runtime that genuinely speaks the MCP protocol over stdio (and, via a second adapter, the real A2A protocol) to execute a wrapped capability, real Ed25519 signing/verification, a real execution-history log that replaces the Trust Score's old neutral placeholder with an actual measured success rate once a capability has been run, and a secure-by-default permission gate that refuses to select a capability declaring access it hasn't been explicitly allowed. Nothing in `EXAMPLES/` is custom-built — all three wrap independently published MCP servers, and the automated test suite (`pytest`) only exercises the two that need no credentials, with zero mocked MCP calls.
+**Real and tested:** schema validation, Capability Profile rendering, a computed (not just self-declared) Trust Score, a local file-based Registry, a Planner that ranks candidates by trust/cost/**declared permissions**/**Behavior Contract allow-list** and produces an inspectable Execution Trace, a Runtime that genuinely speaks the MCP protocol over stdio (and, via a second adapter, the real A2A protocol) to execute a wrapped capability, real Ed25519 signing/verification, a real execution-history log that replaces the Trust Score's old neutral placeholder with an actual measured success rate once a capability has been run, a secure-by-default permission gate that refuses to select a capability declaring access it hasn't been explicitly allowed, and a Behavior Contract layer (`behavior.py`, `tf behavior validate/inspect/run`) that enforces allowed-capabilities/call-budget/timeout/permissions/risk-parity/HITL-approval on top of the existing Planner and Runtime. Nothing in `EXAMPLES/` is custom-built — all three Capability Contracts wrap independently published MCP servers, and the automated test suite (`pytest`) only exercises the two that need no credentials, with zero mocked MCP calls.
 
 **Security testing, specifically — asked directly, answered precisely:**
 - **Data exfiltration** — the least-privilege env-passthrough fix and the permission-enforcement gate above are real, tested mitigations. What they don't cover: OS-level sandboxing of a process once it's been allowed to run (no seccomp/network-namespace/filesystem-jail) — an explicitly-permitted process can still misuse that access.
@@ -93,6 +115,8 @@ Real findings from actually running these against live servers, not just reading
 - There's no generic, pip-installable reference A2A agent the way `mcp-server-time` exists for MCP — every A2A agent is inherently custom. `A2aAdapter` is tested against a real, minimal agent (`tests/fixtures/reverse_text_agent.py`) built with Google's actual `a2a-sdk` server components (not a fake protocol), the same way any real A2A agent would be built.
 
 **Known, deliberate gaps (not implemented, not faked):**
+- **Behavior Contract's declarative-only fields** — `mission.*`, `risk.require_sandbox`, `risk.logging_required`, `ethics.*`, `governance.memory_policy`, `governance.data_residency` are schema-validated but not checked against any real subsystem — see "Behavior Contract" above for exactly why each one isn't (no sandbox layer, no memory layer, intent isn't machine-checkable, etc).
+- **Behavior Contract session persistence** — a `BehaviorSession`'s call-count/timeout budget lives only for that one Python object's lifetime; `tf behavior run` wires up exactly one call per CLI invocation, so there's no multi-call budget enforced across separate `tf behavior run` invocations yet, only within one long-lived programmatic session.
 - **Capability Graph** — WHITEPAPER.md §6 describes a semantic graph (relationships, traversal, similarity scoring); what actually exists is much simpler — dot-hierarchy string-prefix matching in `registry.py`. Real and tested, but not a graph. This was missing from this list until a documentation-alignment check caught it — ARCHITECTURE.md's "Building Blocks" now marks every item ✅/⚠️/❌ against what's actually in code, rather than presenting built and conceptual items identically.
 - **Execution Contract as a distinct object** — not implemented as its own persisted artifact; informally covered by CLI flags (`--max-cost`/`--min-trust`) and the arguments dict passed to `execute()`.
 - **Execution Engine's elaborate scheduling** — DAG orchestration, parallel task graphs, checkpointing, retry policies as described in the whitepaper are not implemented. What's real: direct execution via a `ProtocolAdapter`, plus `execute_batch` for repeated calls to one contract.
@@ -144,11 +168,13 @@ thinkingfabric/
 ├── pyproject.toml
 ├── .github/workflows/ci.yml        # lint + security scan + os/python test matrix + build verification
 ├── SPEC/
-│   └── capability.schema.json
+│   ├── capability.schema.json
+│   └── behavior.schema.json
 ├── EXAMPLES/
 │   ├── github-search-code.capability.yaml
 │   ├── time-convert.capability.yaml
-│   └── web-fetch.capability.yaml
+│   ├── web-fetch.capability.yaml
+│   └── research-agent.behavior.yaml
 ├── src/thinkingfabric/            # the reference implementation (pip installable, `tf` CLI)
 │   ├── schema.py                  # load + validate contracts against the bundled schema
 │   ├── contract.py                # load contract files
@@ -159,13 +185,15 @@ thinkingfabric/
 │   ├── registry.py                # RegistryBackend Protocol + LocalFileRegistry + _ContractIndex
 │   ├── planner.py                 # ranks candidates, produces an Execution Trace
 │   ├── runtime.py                 # ProtocolAdapter + McpStdioAdapter + A2aAdapter — least privilege, timeout-bounded
-│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/benchmark/keygen/sign/verify)
+│   ├── behavior.py                # Behavior Contract: schema/risk-parity + BehaviorSession enforcement
+│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/benchmark/keygen/sign/verify/behavior)
 │   ├── _yaml.py                   # fast + verified-safe YAML loading
-│   └── schemas/capability.schema.json   # bundled copy of SPEC/, kept in sync (tested)
+│   └── schemas/{capability,behavior}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
 ├── tests/                         # pytest, zero mocked MCP/A2A calls
 │   ├── test_security.py           # env allowlist, timeout+cleanup, no shell, no unsafe YAML, ReDoS
 │   ├── test_signing.py            # real sign/verify/tamper-detection round trips
 │   ├── test_history.py            # execution log recording + success-rate computation
+│   ├── test_behavior.py           # Behavior Contract schema/risk-parity/BehaviorSession enforcement
 │   ├── test_a2a.py                # real A2A adapter tests (marker: a2a)
 │   └── fixtures/reverse_text_agent.py   # minimal real A2A agent (official a2a-sdk), test-only
 └── Thinkingfabric_prd_volumes_archive.md   # earlier 18-volume exploratory draft, kept for reference

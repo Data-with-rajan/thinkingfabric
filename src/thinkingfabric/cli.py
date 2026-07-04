@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
+from thinkingfabric import behavior as behavior_lib
 from thinkingfabric import history, planner, registry, runtime, signing
 from thinkingfabric.contract import load_and_validate, load_contract_file
 from thinkingfabric.profile import render as render_profile
@@ -313,6 +314,69 @@ def benchmark(query: str, arg_pairs: tuple[str, ...], runs: int, allowed_permiss
             "[yellow]measured latency is more than 2x the declared figure — "
             "declared quality numbers should be treated as unverified until benchmarked[/yellow]"
         )
+
+
+@main.group(name="behavior")
+def behavior_group() -> None:
+    """Behavior Contract commands — govern how an agent may use published capabilities."""
+
+
+@behavior_group.command(name="validate")
+@click.argument("path", type=click.Path(exists=True))
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+def behavior_validate(path: str, registry_dir: Path) -> None:
+    """Validate a Behavior Contract: schema, that every allowed capability is
+    published, and risk parity between the contract's risk_level and the
+    implied risk of everything it allows."""
+    try:
+        contract = behavior_lib.load_and_validate(path, registry_dir)
+    except behavior_lib.BehaviorContractError as e:
+        err_console.print(f"[red]INVALID[/red] {escape(path)}")
+        for msg in e.errors:
+            err_console.print(f"  - {escape(msg)}")
+        raise SystemExit(1)
+    console.print(f"[green]VALID[/green] {escape(path)} ({escape(contract['contract_id'])}@{escape(contract['version'])})")
+
+
+@behavior_group.command(name="inspect")
+@click.argument("path", type=click.Path(exists=True))
+def behavior_inspect(path: str) -> None:
+    """Render a Behavior Contract, distinguishing enforced fields from declared-only ones."""
+    contract = behavior_lib.load_behavior_contract_file(path)
+    behavior_lib.validate_schema(contract)
+    console.print(behavior_lib.render(contract))
+
+
+@behavior_group.command(name="run")
+@click.argument("path", type=click.Path(exists=True))
+@click.argument("query")
+@click.option("--arg", "arg_pairs", multiple=True, help="key=value input argument (repeatable).")
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option(
+    "--approve",
+    is_flag=True,
+    help="Grant human-in-the-loop approval for this single call, if the contract's governance.hitl_required is true.",
+)
+def behavior_run(path: str, query: str, arg_pairs: tuple[str, ...], registry_dir: Path, approve: bool) -> None:
+    """Load a Behavior Contract, then plan and execute QUERY within its
+    allowed-capabilities/permissions/budget/risk constraints (one call =
+    one BehaviorSession)."""
+    try:
+        contract = behavior_lib.load_and_validate(path, registry_dir)
+    except behavior_lib.BehaviorContractError as e:
+        err_console.print(f"[red]INVALID[/red] {escape(path)}")
+        for msg in e.errors:
+            err_console.print(f"  - {escape(msg)}")
+        raise SystemExit(1)
+
+    session = behavior_lib.BehaviorSession(contract, registry_dir=registry_dir, approve=lambda cap_id, args: approve)
+    arguments = _parse_kv_args(arg_pairs)
+    try:
+        result = session.run(query, arguments)
+    except behavior_lib.BehaviorViolation as e:
+        err_console.print(f"[red]refused[/red]: {escape(str(e))}")
+        raise SystemExit(1)
+    console.print(f"[bold green]result[/bold green] ({result.latency_ms:.0f}ms): {escape(str(result.output))}")
 
 
 if __name__ == "__main__":

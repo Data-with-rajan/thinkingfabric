@@ -196,6 +196,10 @@ Every registry listing, CLI `inspect` command, and marketplace page renders this
 
 Defines: desired outcome, selected capabilities, runtime requirements, policies, budget, validation rules.
 
+### Behavior Contract
+
+Defines how an agent is permitted to use Capability Contracts: which ones it may select (`tools.allowed_capabilities`), how many times and for how long (`execution.max_tool_calls`/`timeout_seconds`), the risk ceiling it must not exceed (`risk.risk_level`, checked against every allowed capability's *implied* risk — Risk Inheritance), and whether high-impact calls require a human to approve them first (`governance.hitl_required`). Sibling to the Capability Contract: a Capability Contract describes what a tool *can* do; a Behavior Contract constrains what an agent *may* do with the tools available to it. The idea — and the "Behavior Contract" name — comes from a related open project, [UTCD](https://github.com/Data-with-rajan/UTCD), whose "Agent Behavior Contract" (ABC) layer names this same gap; ThinkingFabric's version is deliberately scoped to what its own Planner/Runtime can actually enforce today (see `behavior.py`'s module docstring for the exact enforced-vs-declared-only split), not the full mission/cognition/negotiation/discovery stack UTCD's ABC defines.
+
 ### Planner
 
 Converts user intent into execution plans.

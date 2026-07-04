@@ -174,6 +174,65 @@ def test_run_executes_real_capability_end_to_end(populated_registry):
     assert "result" in result.output
 
 
+def test_behavior_validate_success(research_agent_behavior_path, populated_registry):
+    result = _run(["behavior", "validate", str(research_agent_behavior_path), "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    assert "VALID" in result.output
+    assert "research.agent.v1" in result.output
+
+
+def test_behavior_validate_failure_reports_risk_parity_violation(tmp_path, populated_registry):
+    import yaml
+
+    bad = tmp_path / "bad.behavior.yaml"
+    bad.write_text(
+        yaml.safe_dump(
+            {
+                "contract_id": "too.permissive.v1",
+                "version": "1.0.0",
+                "tools": {"allowed_capabilities": ["github.search.code"]},
+                "execution": {"max_tool_calls": 5, "timeout_seconds": 60},
+                "risk": {"risk_level": "low"},
+                "governance": {"hitl_required": False},
+            }
+        )
+    )
+    result = _run(["behavior", "validate", str(bad), "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 1
+    assert "medium" in result.output
+
+
+def test_behavior_inspect_renders_contract(research_agent_behavior_path):
+    result = _run(["behavior", "inspect", str(research_agent_behavior_path)])
+    assert result.exit_code == 0
+    assert "Behavior Contract" in result.output
+    assert "research.agent.v1" in result.output
+
+
+def test_behavior_run_executes_allowed_capability_end_to_end(research_agent_behavior_path, populated_registry):
+    result = _run([
+        "behavior", "run", str(research_agent_behavior_path), "time.convert",
+        "--arg", "source_timezone=UTC",
+        "--arg", "time=09:00",
+        "--arg", "target_timezone=UTC",
+        "--registry-dir", str(populated_registry),
+    ])
+    assert result.exit_code == 0
+    assert "result" in result.output
+
+
+def test_behavior_run_refuses_capability_not_allowed(research_agent_behavior_path, populated_registry):
+    """research-agent.behavior.yaml only allows time.convert and
+    github.search.code (both published in populated_registry) — a query for
+    anything else must be refused by BehaviorSession, not silently ignored."""
+    result = _run([
+        "behavior", "run", str(research_agent_behavior_path), "nothing.published",
+        "--registry-dir", str(populated_registry),
+    ])
+    assert result.exit_code == 1
+    assert "refused" in result.output.lower()
+
+
 def test_benchmark_reports_measured_vs_declared(populated_registry):
     result = _run([
         "benchmark", "time.convert",
