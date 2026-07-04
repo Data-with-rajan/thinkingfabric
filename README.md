@@ -8,6 +8,20 @@ An open operating system for portable intelligence — packaging, discovering, c
 
 **Status:** Founder Draft — Phase 1 in progress. A real, working, tested reference implementation exists (see Quickstart), packaged as an installable wheel with a passing CI matrix across Linux/Windows/macOS; it is not yet a distributed, multi-tenant, production platform — see [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full "what's real vs. not yet" accounting.
 
+## The ThinkingFabric Principles
+
+```
+Intelligence is portable.
+Intelligence is declarative.
+Intelligence is composable.
+Intelligence is observable.
+Intelligence is verifiable.
+Intelligence is vendor-neutral.
+Intelligence is open by default.
+```
+
+Each of these maps to something concretely built, not just claimed — see [`WHITEPAPER.md §4`](WHITEPAPER.md#4-the-thinkingfabric-principles) for the full elaboration.
+
 ## The ThinkingFabric Stack
 
 One picture, top to bottom — what a request actually passes through:
@@ -43,7 +57,7 @@ Everything above the Planner is a contract (a YAML file, schema-validated); ever
 - [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md) — module-by-module map of the code, CLI reference.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — dev setup, running the test suite, CI, adding examples.
 - [`ROADMAP.md`](ROADMAP.md) — phases and success metrics, updated as we go.
-- [`SPEC/capability.schema.json`](SPEC/capability.schema.json) / [`SPEC/behavior.schema.json`](SPEC/behavior.schema.json) — the two contract schemas.
+- [`SPEC/capability.schema.json`](SPEC/capability.schema.json) / [`SPEC/behavior.schema.json`](SPEC/behavior.schema.json) / [`SPEC/execution.schema.json`](SPEC/execution.schema.json) — the three contract schemas.
 
 ## Examples
 
@@ -66,35 +80,16 @@ pip install -e ".[examples]"
 tf validate EXAMPLES/time-convert.capability.yaml
 tf inspect EXAMPLES/time-convert.capability.yaml
 
-# publish it to your local registry (default: ~/.thinkingfabric/registry)
+# publish it to your local registry (default: ~/.thinkingfabric/registry), then
+# let the Planner pick the best match under constraints
 tf publish EXAMPLES/time-convert.capability.yaml
-tf publish EXAMPLES/github-search-code.capability.yaml
-
-# search, then let the Planner pick the best match under constraints
 tf plan time.convert --min-trust 50
 
 # actually execute it — real MCP stdio, real tool, via the official `mcp` SDK
 tf run time.convert --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=Asia/Kolkata
-
-# measure real latency against the contract's declared figures
-tf benchmark time.convert --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=UTC --runs 5
-
-# sign and verify a contract (Ed25519)
-tf keygen --name mykey
-tf sign EXAMPLES/time-convert.capability.yaml --key ~/.thinkingfabric/keys/mykey.pem --out /tmp/signed.yaml
-tf verify /tmp/signed.yaml
-
-# a Behavior Contract restricts which capabilities/permissions/budget an agent gets
-tf behavior validate EXAMPLES/research-agent.behavior.yaml --registry-dir ~/.thinkingfabric/registry
-tf behavior run EXAMPLES/research-agent.behavior.yaml time.convert --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=Asia/Kolkata
-
-# an Execution Contract pins down one specific run's arguments/budget, then
-# checks the real output against a declared JSON Schema
-tf execution validate EXAMPLES/time-convert-run.execution.yaml --registry-dir ~/.thinkingfabric/registry
-tf execution run EXAMPLES/time-convert-run.execution.yaml --registry-dir ~/.thinkingfabric/registry
 ```
 
-`github.search.code` requires explicit permission grants (`--allow-permission internet --allow-permission github`) before the Planner will select it — see [`SECURITY.md`](SECURITY.md#permission-enforcement) for why and how that gate works.
+That's the golden path. Signing, permission enforcement, benchmarking, and the Behavior/Execution Contract layers each have a worked example and a runnable walkthrough in [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md#full-command-walkthrough) — same commands, just moved out of this file to keep it a short overview.
 
 For the full test suite: `pip install -e ".[dev]"`, then see [`CONTRIBUTING.md`](CONTRIBUTING.md) for the marker-gated `pytest` invocations (`stress`/`security`/`network`/`a2a`).
 

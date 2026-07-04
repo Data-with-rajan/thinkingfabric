@@ -14,16 +14,19 @@ Create the world's first open operating system for portable intelligence — ena
 
 Just as containers made software portable, ThinkingFabric makes intelligence portable.
 
-## Design Principles
+## The ThinkingFabric Principles
 
-- Portable
-- Declarative
-- Composable
-- Observable
-- Trustworthy
-- Vendor Neutral
-- Open
-- Enterprise Ready
+```
+Intelligence is portable.
+Intelligence is declarative.
+Intelligence is composable.
+Intelligence is observable.
+Intelligence is verifiable.
+Intelligence is vendor-neutral.
+Intelligence is open by default.
+```
+
+Plus two platform-level commitments: Enterprise Ready, and vendor-neutral governance (see [`WHITEPAPER.md §4`](WHITEPAPER.md#4-the-thinkingfabric-principles) for the full elaboration).
 
 ## Non-Goals
 

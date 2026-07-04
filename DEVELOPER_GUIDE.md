@@ -85,6 +85,33 @@ The Planner and Runtime are what all three ultimately reach: a Capability Contra
 - `behavior validate` / `behavior inspect` / `behavior run` — Behavior Contract operations (see WHITEPAPER.md's "Behavior Contract" section)
 - `execution validate` / `execution inspect` / `execution run` — Execution Contract operations (see WHITEPAPER.md's "Execution Contract" section)
 
+## Full command walkthrough
+
+Moved here from README.md so that file can stay a short overview. Assumes the Quickstart's `tf publish` steps have already run.
+
+```bash
+# real latency, measured, against the contract's declared figures
+tf benchmark time.convert --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=UTC --runs 5
+
+# sign and verify a contract (Ed25519) — see SECURITY.md#signing for what this does and doesn't prove
+tf keygen --name mykey
+tf sign EXAMPLES/time-convert.capability.yaml --key ~/.thinkingfabric/keys/mykey.pem --out /tmp/signed.yaml
+tf verify /tmp/signed.yaml
+
+# github.search.code needs explicit permission grants before the Planner will select it —
+# see SECURITY.md#permission-enforcement for why
+tf run github.search.code --arg q=test --allow-permission internet --allow-permission github
+
+# a Behavior Contract restricts which capabilities/permissions/budget an agent gets
+tf behavior validate EXAMPLES/research-agent.behavior.yaml --registry-dir ~/.thinkingfabric/registry
+tf behavior run EXAMPLES/research-agent.behavior.yaml time.convert --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=Asia/Kolkata
+
+# an Execution Contract pins down one specific run's arguments/budget, then
+# checks the real output against a declared JSON Schema
+tf execution validate EXAMPLES/time-convert-run.execution.yaml --registry-dir ~/.thinkingfabric/registry
+tf execution run EXAMPLES/time-convert-run.execution.yaml --registry-dir ~/.thinkingfabric/registry
+```
+
 ## Development environment
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for installing the dev extras, running the test suite (including the marker-gated stress/security/network/a2a suites), linting, and the CI pipeline.

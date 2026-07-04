@@ -111,18 +111,36 @@ Together, these create a portable ecosystem for intelligence.
 
 ---
 
-## 4. Design Principles
+## 4. The ThinkingFabric Principles
 
 **Describe Intelligence Once. Execute Anywhere.**
+
+Every major infrastructure platform reduces to a small set of principles — Docker's "build once, run anywhere," Git's "distributed," Terraform's "infrastructure as code." ThinkingFabric's are these:
+
+```
+Intelligence is portable.
+Intelligence is declarative.
+Intelligence is composable.
+Intelligence is observable.
+Intelligence is verifiable.
+Intelligence is vendor-neutral.
+Intelligence is open by default.
+```
+
+Each maps to something concrete, not just a claim:
 
 - **Portable** — Assets run across compliant runtimes.
 - **Declarative** — Every asset and execution is described, not hardcoded.
 - **Composable** — Capabilities combine into larger solutions.
 - **Observable** — Every execution produces an auditable Execution Trace.
-- **Trustworthy** — Decisions are based on measurable evidence, not popularity.
+- **Verifiable** — Trust is computed from measurable evidence (security review, benchmarks, execution history, signature validity), not popularity, and a valid Ed25519 signature proves a contract's content hasn't been tampered with since signing.
 - **Vendor Neutral** — No single implementation or provider is privileged.
-- **Open** — Specifications are publicly governed.
+- **Open by Default** — Specifications are publicly governed.
+
+Two further commitments sit alongside these seven, not instead of them — they're properties of the *platform*, not the *intelligence* itself, which is why they aren't phrased as "Intelligence is...":
+
 - **Enterprise Ready** — Security, governance, and compliance are built in from day one.
+- **Vendor-neutral governance** — the standard itself stays separate from any one company's commercial interest (see [§13](#13-open-governance)'s Company vs. Foundation split).
 
 ---
 
