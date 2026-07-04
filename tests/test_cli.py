@@ -297,6 +297,56 @@ def test_execution_run_json_output_reflects_validation_failure(tmp_path, populat
     assert data["validation_errors"]
 
 
+def test_swarm_validate_success(time_relay_swarm_path, populated_registry):
+    result = _run(["swarm", "validate", str(time_relay_swarm_path), "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    assert "VALID" in result.output
+    assert "time.relay.v1" in result.output
+    assert "2 agent" in result.output
+    assert "2 step" in result.output
+
+
+def test_swarm_inspect_renders_contract(time_relay_swarm_path):
+    result = _run(["swarm", "inspect", str(time_relay_swarm_path)])
+    assert result.exit_code == 0
+    assert "Swarm Contract" in result.output
+    assert "agent_a" in result.output
+    assert "to_kolkata" in result.output
+
+
+def test_swarm_run_executes_real_two_step_pipeline(time_relay_swarm_path, populated_registry):
+    result = _run(["swarm", "run", str(time_relay_swarm_path), "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    assert "to_kolkata" in result.output
+    assert "relay_back" in result.output
+    assert result.output.count("ok") >= 2
+
+
+def test_swarm_run_json_output(time_relay_swarm_path, populated_registry):
+    """Two --json outputs get printed back to back (one per step); rich
+    pretty-prints each across multiple lines, so parsing requires
+    raw_decode()'s "consume one value, report where it ended" behavior
+    rather than naive line- or brace-splitting."""
+    result = _run(["swarm", "run", str(time_relay_swarm_path), "--json", "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    import json
+
+    decoder = json.JSONDecoder()
+    text = result.output
+    payloads = []
+    idx = 0
+    while idx < len(text):
+        if text[idx].isspace():
+            idx += 1
+            continue
+        obj, end = decoder.raw_decode(text, idx)
+        payloads.append(obj)
+        idx = end
+    assert len(payloads) == 2
+    assert payloads[0]["step"] == "to_kolkata"
+    assert payloads[1]["step"] == "relay_back"
+
+
 def test_benchmark_reports_measured_vs_declared(populated_registry):
     result = _run([
         "benchmark", "time.convert",

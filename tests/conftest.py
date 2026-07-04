@@ -10,6 +10,7 @@ RESEARCH_AGENT_BEHAVIOR_EXAMPLE = REPO_ROOT / "EXAMPLES" / "research-agent.behav
 TIME_CONVERT_RUN_EXECUTION_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-convert-run.execution.yaml"
 GIT_STATUS_EXAMPLE = REPO_ROOT / "EXAMPLES" / "git-status.capability.yaml"
 GIT_LOG_EXAMPLE = REPO_ROOT / "EXAMPLES" / "git-log.capability.yaml"
+TIME_RELAY_SWARM_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-relay.swarm.yaml"
 
 
 @pytest.fixture
@@ -73,6 +74,14 @@ def git_registry(registry_dir: Path):
     registry.publish(GIT_STATUS_EXAMPLE, registry_dir)
     registry.publish(GIT_LOG_EXAMPLE, registry_dir)
     return registry_dir
+
+
+@pytest.fixture
+def time_relay_swarm_path() -> Path:
+    """A two-step pipeline where the second step's argument comes from the
+    first step's real output — matches what `populated_registry` publishes
+    (both agents' Behavior Contract allows time.convert)."""
+    return TIME_RELAY_SWARM_EXAMPLE
 
 
 @pytest.fixture

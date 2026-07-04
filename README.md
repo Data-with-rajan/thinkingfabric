@@ -57,7 +57,7 @@ Everything above the Planner is a contract (a YAML file, schema-validated); ever
 - [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md) — module-by-module map of the code, CLI reference.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — dev setup, running the test suite, CI, adding examples.
 - [`ROADMAP.md`](ROADMAP.md) — phases and success metrics, updated as we go.
-- [`SPEC/capability.schema.json`](SPEC/capability.schema.json) / [`SPEC/behavior.schema.json`](SPEC/behavior.schema.json) / [`SPEC/execution.schema.json`](SPEC/execution.schema.json) — the three contract schemas.
+- [`SPEC/capability.schema.json`](SPEC/capability.schema.json) / [`SPEC/behavior.schema.json`](SPEC/behavior.schema.json) / [`SPEC/execution.schema.json`](SPEC/execution.schema.json) / [`SPEC/swarm.schema.json`](SPEC/swarm.schema.json) — the four contract schemas.
 
 ## Examples
 
@@ -90,7 +90,7 @@ tf plan time.convert --min-trust 50
 tf run time.convert --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=Asia/Kolkata
 ```
 
-That's the golden path. Signing, permission enforcement, benchmarking, the Behavior/Execution Contract layers, a real HTTP registry server you can point the CLI at with `--registry-url` (the Intelligence Fabric's first real slice), and real memory/CPU-time sandboxing via `wraps.resource_limits` (see [`SECURITY.md`](SECURITY.md#resource-limit-sandboxing)) each have a worked example and a runnable walkthrough in [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md#full-command-walkthrough) — same commands, just moved out of this file to keep it a short overview.
+That's the golden path. Signing, permission enforcement, benchmarking, the Behavior/Execution/Swarm Contract layers (the last one coordinates multiple agent sessions in a real pipeline, with one agent's real output feeding another's real input), a real HTTP registry server you can point the CLI at with `--registry-url` (the Intelligence Fabric's first real slice), and real memory/CPU-time sandboxing via `wraps.resource_limits` (see [`SECURITY.md`](SECURITY.md#resource-limit-sandboxing)) each have a worked example and a runnable walkthrough in [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md#full-command-walkthrough) — same commands, just moved out of this file to keep it a short overview.
 
 For the full test suite: `pip install -e ".[dev]"`, then see [`CONTRIBUTING.md`](CONTRIBUTING.md) for the marker-gated `pytest` invocations (`stress`/`security`/`network`/`a2a`).
 

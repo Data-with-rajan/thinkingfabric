@@ -16,6 +16,7 @@ from rich.table import Table
 from thinkingfabric import behavior as behavior_lib
 from thinkingfabric import execution_contract as execution_contract_lib
 from thinkingfabric import history, planner, registry, runtime, signing
+from thinkingfabric import swarm as swarm_lib
 from thinkingfabric.contract import load_and_validate, load_contract_file
 from thinkingfabric.profile import render as render_profile
 from thinkingfabric.registry_remote import RemoteRegistry
@@ -481,6 +482,89 @@ def registry_server_start(registry_dir: Path, host: str, port: int) -> None:
     console.print(f"[green]registry server listening[/green] on {escape(server.url)} (storage: {escape(str(registry_dir))})")
     console.print("Point clients at it with --registry-url " + server.url + " — Ctrl+C to stop.")
     server.serve_forever()
+
+
+@main.group(name="swarm")
+def swarm_group() -> None:
+    """Swarm Contract commands — a fixed, declared multi-agent pipeline with real output-to-input handoff between steps."""
+
+
+@swarm_group.command(name="validate")
+@click.argument("path", type=click.Path(exists=True))
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+def swarm_validate(path: str, registry_dir: Path) -> None:
+    """Validate a Swarm Contract: schema, and that every declared agent's Behavior Contract itself resolves and validates."""
+    try:
+        swarm_contract = swarm_lib.load_and_validate(path)
+        swarm_lib.SwarmSession(swarm_contract, registry_dir=registry_dir, base_dir=Path(path).parent)
+    except (swarm_lib.SwarmContractError, behavior_lib.BehaviorContractError) as e:
+        err_console.print(f"[red]INVALID[/red] {escape(path)}")
+        for msg in e.errors:
+            err_console.print(f"  - {escape(msg)}")
+        raise SystemExit(1)
+    console.print(
+        f"[green]VALID[/green] {escape(path)} ({escape(swarm_contract['swarm_id'])}@{escape(swarm_contract['version'])}) "
+        f"— {len(swarm_contract['agents'])} agent(s), {len(swarm_contract['pipeline'])} step(s)"
+    )
+
+
+@swarm_group.command(name="inspect")
+@click.argument("path", type=click.Path(exists=True))
+def swarm_inspect(path: str) -> None:
+    """Render a Swarm Contract's agents and pipeline."""
+    swarm_contract = swarm_lib.load_swarm_contract_file(path)
+    swarm_lib.validate_schema(swarm_contract)
+    console.print(swarm_lib.render(swarm_contract))
+
+
+@swarm_group.command(name="run")
+@click.argument("path", type=click.Path(exists=True))
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--json", "as_json", is_flag=True, help="Print each step's result as JSON.")
+def swarm_run(path: str, registry_dir: Path, as_json: bool) -> None:
+    """Run every step of a Swarm Contract's pipeline for real, in order —
+    later steps' arguments can reference an earlier step's real output via
+    {{step_name.field.path}} placeholders."""
+    try:
+        session = swarm_lib.session_from_file(path, registry_dir=registry_dir)
+    except (swarm_lib.SwarmContractError, behavior_lib.BehaviorContractError) as e:
+        err_console.print(f"[red]INVALID[/red] {escape(path)}")
+        for msg in e.errors:
+            err_console.print(f"  - {escape(msg)}")
+        raise SystemExit(1)
+
+    try:
+        step_results = session.run_pipeline()
+    except (swarm_lib.SwarmExecutionError, behavior_lib.BehaviorViolation) as e:
+        err_console.print(f"[red]pipeline failed[/red]: {escape(str(e))}")
+        raise SystemExit(1)
+
+    any_error = False
+    for step_result in step_results:
+        if as_json:
+            console.print_json(
+                json.dumps(
+                    {
+                        "step": step_result.step,
+                        "agent": step_result.agent,
+                        "capability": step_result.capability_id,
+                        "is_error": step_result.result.is_error,
+                        "output": step_result.result.output,
+                        "latency_ms": step_result.result.latency_ms,
+                    }
+                )
+            )
+        else:
+            status = "[red]error[/red]" if step_result.result.is_error else "[green]ok[/green]"
+            step_label = escape(f"[{step_result.step}]")
+            console.print(
+                f"{step_label} {escape(step_result.agent)} ran {escape(step_result.capability_id)} "
+                f"({step_result.result.latency_ms:.0f}ms) {status}: {escape(str(step_result.result.output))}"
+            )
+        any_error = any_error or step_result.result.is_error
+
+    if any_error:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

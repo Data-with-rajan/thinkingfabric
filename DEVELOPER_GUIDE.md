@@ -20,7 +20,8 @@ thinkingfabric/
 ├── SPEC/
 │   ├── capability.schema.json
 │   ├── behavior.schema.json
-│   └── execution.schema.json
+│   ├── execution.schema.json
+│   └── swarm.schema.json
 ├── EXAMPLES/
 │   ├── github-search-code.capability.yaml
 │   ├── time-convert.capability.yaml
@@ -28,7 +29,8 @@ thinkingfabric/
 │   ├── git-status.capability.yaml
 │   ├── git-log.capability.yaml
 │   ├── research-agent.behavior.yaml
-│   └── time-convert-run.execution.yaml
+│   ├── time-convert-run.execution.yaml
+│   └── time-relay.swarm.yaml
 ├── src/thinkingfabric/            # the reference implementation (pip installable, `tf` CLI)
 │   ├── schema.py                  # load + validate contracts against the bundled schema
 │   ├── contract.py                # load contract files
@@ -41,12 +43,13 @@ thinkingfabric/
 │   ├── runtime.py                 # ProtocolAdapter + McpStdioAdapter + A2aAdapter — least privilege, timeout-bounded
 │   ├── behavior.py                # Behavior Contract: schema/risk-parity + BehaviorSession enforcement
 │   ├── execution_contract.py      # Execution Contract: schema/resolution/constraints + output-schema validation
+│   ├── swarm.py                   # Swarm Contract: multi-BehaviorSession pipeline + {{step.field}} output-to-input handoff
 │   ├── registry_server.py         # Intelligence Fabric first slice: real HTTP registry server (stdlib http.server)
 │   ├── registry_remote.py         # RemoteRegistry — the RegistryBackend client half (stdlib urllib)
 │   ├── sandbox.py                 # wraps.resource_limits: real memory/CPU-time caps (POSIX ulimit / Windows Job Objects)
-│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/benchmark/keygen/sign/verify/behavior/execution/registry-server)
+│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/benchmark/keygen/sign/verify/behavior/execution/swarm/registry-server)
 │   ├── _yaml.py                   # fast + verified-safe YAML loading
-│   └── schemas/{capability,behavior,execution}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
+│   └── schemas/{capability,behavior,execution,swarm}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
 ├── tests/                         # pytest, zero mocked MCP/A2A calls
 │   ├── test_security.py           # env allowlist, timeout+cleanup, no shell, no unsafe YAML, ReDoS
 │   ├── test_signing.py            # real sign/verify/tamper-detection round trips
@@ -56,6 +59,7 @@ thinkingfabric/
 │   ├── test_git_examples.py       # git-status/git-log real execution against this repo's own .git
 │   ├── test_registry_remote.py    # real HTTP registry server/client round trips + a federated plan-then-run
 │   ├── test_sandbox.py            # real memory/CPU-time enforcement (kills an over-budget process for real)
+│   ├── test_swarm.py              # real two-agent pipeline with genuine output-to-input value handoff
 │   ├── test_a2a.py                # real A2A adapter tests (marker: a2a)
 │   └── fixtures/reverse_text_agent.py   # minimal real A2A agent (official a2a-sdk), test-only
 ```
@@ -71,15 +75,18 @@ thinkingfabric/
 
 ## The contract stack, in code
 
-Three distinct contract types exist, each with its own schema and loader, deliberately not merged into one mega-schema:
+Four distinct contract types exist, each with its own schema and loader, deliberately not merged into one mega-schema:
 
 | Contract | Answers | Schema | Module |
 |---|---|---|---|
 | Capability Contract | What can this tool do? | `SPEC/capability.schema.json` | `schema.py`, `contract.py` |
 | Behavior Contract | How may an agent use these tools across a session? | `SPEC/behavior.schema.json` | `behavior.py` |
 | Execution Contract | How should *this one run* go, and did it? | `SPEC/execution.schema.json` | `execution_contract.py` |
+| Swarm Contract | How do multiple agent sessions hand real data to each other? | `SPEC/swarm.schema.json` | `swarm.py` |
 
-None of the three care whether the Registry they're resolving capabilities against is `LocalFileRegistry` or `RemoteRegistry` — both satisfy the same `RegistryBackend` Protocol, and `planner.plan()`'s `registry_backend` parameter is where that swap actually happens.
+None of the four care whether the Registry they're resolving capabilities against is `LocalFileRegistry` or `RemoteRegistry` — both satisfy the same `RegistryBackend` Protocol, and `planner.plan()`'s `registry_backend` parameter is where that swap actually happens.
+
+Swarm Contract is orthogonal to the other three rather than another rung below them: `SwarmSession` constructs one `BehaviorSession` per declared agent and runs a fixed, declared pipeline of steps across them, resolving `{{step_name.field.path}}` placeholders in later steps' arguments against earlier steps' real `ExecutionResult.output`. Each agent's own Behavior Contract enforcement (budget, permissions, risk parity, HITL) is untouched underneath — Swarm Contract adds sequencing and data flow, it doesn't bypass anything.
 
 The Planner and Runtime are what all three ultimately reach: a Capability Contract tells them what's possible, a Behavior Contract (via `BehaviorSession`) restricts what's allowed for a given agent across many calls, and an Execution Contract (`run_execution_contract()`) pins down and then checks the specific parameters and outcome of exactly one call — resolved by an exact `registry.get()` lookup rather than the Planner's ranked search, since it names one concrete capability rather than asking the system to choose among candidates.
 
@@ -93,6 +100,7 @@ The Planner and Runtime are what all three ultimately reach: a Capability Contra
 - `plan` / `run` / `benchmark` — Planner ranking / real execution / repeated-call latency measurement
 - `behavior validate` / `behavior inspect` / `behavior run` — Behavior Contract operations (see WHITEPAPER.md's "Behavior Contract" section)
 - `execution validate` / `execution inspect` / `execution run` — Execution Contract operations (see WHITEPAPER.md's "Execution Contract" section)
+- `swarm validate` / `swarm inspect` / `swarm run` — Swarm Contract operations: a fixed multi-agent pipeline with real output-to-input handoff (see WHITEPAPER.md's "Swarm Contract" section)
 - `registry-server start` — run a real HTTP registry server (`--registry-dir`/`--host`/`--port`); `publish`/`search`/`plan`/`run` all accept `--registry-url` instead of `--registry-dir` to talk to one
 
 ## Full command walkthrough
@@ -128,6 +136,13 @@ tf registry-server start --port 8420
 tf publish EXAMPLES/time-convert.capability.yaml --registry-url http://127.0.0.1:8420
 tf plan time.convert --registry-url http://127.0.0.1:8420 --min-trust 1
 tf run time.convert --registry-url http://127.0.0.1:8420 --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=Asia/Kolkata
+
+# a Swarm Contract runs two independent agent sessions in a fixed pipeline —
+# agent_b's source_timezone below comes from agent_a's REAL measured output
+# (target.timezone), not a value written in the file
+tf publish EXAMPLES/github-search-code.capability.yaml --registry-dir ~/.thinkingfabric/registry   # research-agent.behavior.yaml needs both published
+tf swarm validate EXAMPLES/time-relay.swarm.yaml --registry-dir ~/.thinkingfabric/registry
+tf swarm run EXAMPLES/time-relay.swarm.yaml --registry-dir ~/.thinkingfabric/registry
 ```
 
 ## Development environment

@@ -1,0 +1,42 @@
+# Worked example: a two-step pipeline with two independent agent sessions
+# (each governed by its own Behavior Contract — here both use
+# research-agent.behavior.yaml, though they could differ) where the SECOND
+# step's source_timezone argument comes directly from the FIRST step's
+# real, measured output — not a hardcoded value.
+#
+# step "to_kolkata": agent_a converts 09:00 UTC to Asia/Kolkata for real via
+# mcp-server-time. Its real output includes target.timezone = "Asia/Kolkata".
+#
+# step "relay_back": agent_b converts FROM whatever timezone step one
+# actually landed on (via {{to_kolkata.target.timezone}}) back to UTC — a
+# genuine output-to-input handoff between two separate agent sessions, not
+# a simulated one.
+#
+# Validate against: ../SPEC/swarm.schema.json
+
+swarm_id: time.relay.v1
+version: 1.0.0
+description: Convert a time to Kolkata, then relay the resulting timezone back to UTC using a second, independent agent.
+
+agents:
+  agent_a:
+    behavior_contract: research-agent.behavior.yaml
+  agent_b:
+    behavior_contract: research-agent.behavior.yaml
+
+pipeline:
+  - step: to_kolkata
+    agent: agent_a
+    capability: time.convert
+    arguments:
+      source_timezone: UTC
+      time: "09:00"
+      target_timezone: Asia/Kolkata
+
+  - step: relay_back
+    agent: agent_b
+    capability: time.convert
+    arguments:
+      source_timezone: "{{to_kolkata.target.timezone}}"
+      time: "09:00"
+      target_timezone: UTC
