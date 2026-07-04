@@ -41,7 +41,9 @@ thinkingfabric/
 │   ├── runtime.py                 # ProtocolAdapter + McpStdioAdapter + A2aAdapter — least privilege, timeout-bounded
 │   ├── behavior.py                # Behavior Contract: schema/risk-parity + BehaviorSession enforcement
 │   ├── execution_contract.py      # Execution Contract: schema/resolution/constraints + output-schema validation
-│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/benchmark/keygen/sign/verify/behavior/execution)
+│   ├── registry_server.py         # Intelligence Fabric first slice: real HTTP registry server (stdlib http.server)
+│   ├── registry_remote.py         # RemoteRegistry — the RegistryBackend client half (stdlib urllib)
+│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/benchmark/keygen/sign/verify/behavior/execution/registry-server)
 │   ├── _yaml.py                   # fast + verified-safe YAML loading
 │   └── schemas/{capability,behavior,execution}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
 ├── tests/                         # pytest, zero mocked MCP/A2A calls
@@ -51,6 +53,7 @@ thinkingfabric/
 │   ├── test_behavior.py           # Behavior Contract schema/risk-parity/BehaviorSession enforcement
 │   ├── test_execution_contract.py # Execution Contract schema/resolution/constraints/output-validation
 │   ├── test_git_examples.py       # git-status/git-log real execution against this repo's own .git
+│   ├── test_registry_remote.py    # real HTTP registry server/client round trips + a federated plan-then-run
 │   ├── test_a2a.py                # real A2A adapter tests (marker: a2a)
 │   └── fixtures/reverse_text_agent.py   # minimal real A2A agent (official a2a-sdk), test-only
 ```
@@ -60,7 +63,7 @@ thinkingfabric/
 ## Structure (SOLID, not just claimed)
 
 - **`runtime.py`** — a `ProtocolAdapter` ABC with two implementations: `McpStdioAdapter` (local stdio, with connection-reuse via `execute_batch()`) and `A2aAdapter` (real A2A over HTTP, via `wraps.url`). Adding a third protocol means writing a new adapter and registering it in `_ADAPTERS`, not editing existing branching (Open/Closed) — this is exactly what happened going from one adapter to two.
-- **`registry.py`** — a `RegistryBackend` Protocol with one implementation (`LocalFileRegistry`); index persistence (`_ContractIndex`) is a separate class from search/match logic (Single Responsibility). A future federated/remote registry (the Intelligence Fabric, Phase 2 — see ARCHITECTURE.md's diagram) implements the same Protocol — Planner and CLI depend on the interface, not the concrete directory-of-YAML-files implementation (Dependency Inversion).
+- **`registry.py`** / **`registry_remote.py`** — a `RegistryBackend` Protocol with two real implementations now: `LocalFileRegistry` and `RemoteRegistry` (talks to `registry_server.py` over HTTP). `planner.plan()`'s `registry_backend` parameter is what proves the Dependency Inversion claim isn't just a docstring: it accepts either one, defaulting to `LocalFileRegistry` for backward compatibility with every existing caller.
 - **`signing.py`** / **`history.py`** — each a separate, focused module (real Ed25519 signing; a real execution-outcome log) rather than folded into `trust.py`, which only consumes their results.
 - **`behavior.py`** — the Behavior Contract's own schema/validation/enforcement, kept separate from `planner.py`/`runtime.py`; it *consumes* the Planner's `allowed_capability_ids`/`allowed_permissions` gates rather than duplicating them, so the two layers stay independently testable.
 
@@ -74,6 +77,8 @@ Three distinct contract types exist, each with its own schema and loader, delibe
 | Behavior Contract | How may an agent use these tools across a session? | `SPEC/behavior.schema.json` | `behavior.py` |
 | Execution Contract | How should *this one run* go, and did it? | `SPEC/execution.schema.json` | `execution_contract.py` |
 
+None of the three care whether the Registry they're resolving capabilities against is `LocalFileRegistry` or `RemoteRegistry` — both satisfy the same `RegistryBackend` Protocol, and `planner.plan()`'s `registry_backend` parameter is where that swap actually happens.
+
 The Planner and Runtime are what all three ultimately reach: a Capability Contract tells them what's possible, a Behavior Contract (via `BehaviorSession`) restricts what's allowed for a given agent across many calls, and an Execution Contract (`run_execution_contract()`) pins down and then checks the specific parameters and outcome of exactly one call — resolved by an exact `registry.get()` lookup rather than the Planner's ranked search, since it names one concrete capability rather than asking the system to choose among candidates.
 
 ## CLI command reference
@@ -86,6 +91,7 @@ The Planner and Runtime are what all three ultimately reach: a Capability Contra
 - `plan` / `run` / `benchmark` — Planner ranking / real execution / repeated-call latency measurement
 - `behavior validate` / `behavior inspect` / `behavior run` — Behavior Contract operations (see WHITEPAPER.md's "Behavior Contract" section)
 - `execution validate` / `execution inspect` / `execution run` — Execution Contract operations (see WHITEPAPER.md's "Execution Contract" section)
+- `registry-server start` — run a real HTTP registry server (`--registry-dir`/`--host`/`--port`); `publish`/`search`/`plan`/`run` all accept `--registry-url` instead of `--registry-dir` to talk to one
 
 ## Full command walkthrough
 
@@ -112,6 +118,14 @@ tf behavior run EXAMPLES/research-agent.behavior.yaml time.convert --arg source_
 # checks the real output against a declared JSON Schema
 tf execution validate EXAMPLES/time-convert-run.execution.yaml --registry-dir ~/.thinkingfabric/registry
 tf execution run EXAMPLES/time-convert-run.execution.yaml --registry-dir ~/.thinkingfabric/registry
+
+# Intelligence Fabric first slice: run a real registry server (separate terminal,
+# Ctrl+C to stop), then point publish/search/plan/run at it with --registry-url
+# instead of --registry-dir — genuinely two processes talking over real HTTP
+tf registry-server start --port 8420
+tf publish EXAMPLES/time-convert.capability.yaml --registry-url http://127.0.0.1:8420
+tf plan time.convert --registry-url http://127.0.0.1:8420 --min-trust 1
+tf run time.convert --registry-url http://127.0.0.1:8420 --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=Asia/Kolkata
 ```
 
 ## Development environment

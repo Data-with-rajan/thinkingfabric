@@ -26,9 +26,9 @@
 
 ## Phase 2 — Ecosystem
 
+- [x] Intelligence Fabric, first slice — a real HTTP registry server (`registry_server.py`) + client `RegistryBackend` (`registry_remote.py`), with `planner.plan()` proven to work against either one (`registry_backend` parameter). `tf registry-server start` + `tf plan/run/publish/search --registry-url` are real, runnable commands. Not yet built: combining multiple registries into one federated view — a Planner still talks to exactly one backend at a time.
 - Capability graph
 - Trust
-- Intelligence Fabric (federated registries — see ARCHITECTURE.md's diagram)
 - Intelligence Exchange (renamed from "Marketplace" — publish/benchmark/certify/share, not just buy/sell)
 - SDKs
 

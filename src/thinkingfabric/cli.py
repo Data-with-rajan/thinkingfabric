@@ -18,6 +18,8 @@ from thinkingfabric import execution_contract as execution_contract_lib
 from thinkingfabric import history, planner, registry, runtime, signing
 from thinkingfabric.contract import load_and_validate, load_contract_file
 from thinkingfabric.profile import render as render_profile
+from thinkingfabric.registry_remote import RemoteRegistry
+from thinkingfabric.registry_server import RegistryServer
 from thinkingfabric.schema import ContractValidationError
 
 
@@ -149,10 +151,15 @@ def verify_cmd(path: str) -> None:
 @main.command()
 @click.argument("path", type=click.Path(exists=True))
 @click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
-def publish(path: str, registry_dir: Path) -> None:
-    """Validate and publish a contract into the local registry."""
-    dest = registry.publish(path, registry_dir)
-    console.print(f"[green]published[/green] {escape(path)} -> {escape(str(dest))}")
+@click.option("--registry-url", default=None, help="Publish to a remote tf registry-server instead of a local directory (e.g. http://host:port).")
+def publish(path: str, registry_dir: Path, registry_url: str | None) -> None:
+    """Validate and publish a contract into the registry (local by default, or a remote registry-server via --registry-url)."""
+    if registry_url:
+        key = RemoteRegistry(registry_url).publish(path)
+        console.print(f"[green]published[/green] {escape(path)} -> {escape(registry_url)}/contracts ({escape(key)})")
+    else:
+        dest = registry.publish(path, registry_dir)
+        console.print(f"[green]published[/green] {escape(path)} -> {escape(str(dest))}")
 
 
 @main.command(name="list")
@@ -181,11 +188,13 @@ def list_cmd(registry_dir: Path) -> None:
 @main.command()
 @click.argument("query")
 @click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
-def search(query: str, registry_dir: Path) -> None:
-    """Search the local registry by capability id (dot-hierarchy prefix match)."""
-    matches = registry.search(query, registry_dir)
+@click.option("--registry-url", default=None, help="Search a remote tf registry-server instead of a local directory.")
+def search(query: str, registry_dir: Path, registry_url: str | None) -> None:
+    """Search the registry by capability id (dot-hierarchy prefix match), local by default or remote via --registry-url."""
+    matches = RemoteRegistry(registry_url).search(query) if registry_url else registry.search(query, registry_dir)
     if not matches:
-        console.print(f"no capability matching '{escape(query)}' in {escape(str(registry_dir))}")
+        location = registry_url or str(registry_dir)
+        console.print(f"no capability matching '{escape(query)}' in {escape(location)}")
         return
     for c in matches:
         console.print(render_profile(c))
@@ -203,6 +212,7 @@ def search(query: str, registry_dir: Path) -> None:
     "consider capabilities that declare no permissions at all — secure by default.",
 )
 @click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--registry-url", default=None, help="Plan against a remote tf registry-server instead of a local directory.")
 @click.option("--json", "as_json", is_flag=True, help="Print the Execution Trace as JSON.")
 def plan(
     query: str,
@@ -210,10 +220,14 @@ def plan(
     min_trust: float | None,
     allowed_permissions: tuple[str, ...],
     registry_dir: Path,
+    registry_url: str | None,
     as_json: bool,
 ) -> None:
     """Rank registry candidates for QUERY and print the Execution Trace explaining the pick."""
-    trace = planner.plan(query, registry_dir, max_cost=max_cost, min_trust=min_trust, allowed_permissions=frozenset(allowed_permissions))
+    backend = RemoteRegistry(registry_url) if registry_url else None
+    trace = planner.plan(
+        query, registry_dir, max_cost=max_cost, min_trust=min_trust, allowed_permissions=frozenset(allowed_permissions), registry_backend=backend
+    )
     if as_json:
         console.print_json(trace.to_json())
         return
@@ -239,6 +253,7 @@ def plan(
     "only run capabilities that declare no permissions at all — secure by default.",
 )
 @click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--registry-url", default=None, help="Plan/run against a remote tf registry-server instead of a local directory.")
 def run(
     query: str,
     arg_pairs: tuple[str, ...],
@@ -246,9 +261,13 @@ def run(
     min_trust: float | None,
     allowed_permissions: tuple[str, ...],
     registry_dir: Path,
+    registry_url: str | None,
 ) -> None:
     """Plan QUERY, then actually execute the chosen capability via its wrapped MCP server."""
-    trace = planner.plan(query, registry_dir, max_cost=max_cost, min_trust=min_trust, allowed_permissions=frozenset(allowed_permissions))
+    backend = RemoteRegistry(registry_url) if registry_url else None
+    trace = planner.plan(
+        query, registry_dir, max_cost=max_cost, min_trust=min_trust, allowed_permissions=frozenset(allowed_permissions), registry_backend=backend
+    )
     if not trace.chosen:
         _print_candidates(trace)
         console.print(f"[bold red]{escape(trace.reason)}[/bold red]")
@@ -443,6 +462,25 @@ def execution_run(path: str, registry_dir: Path, as_json: bool) -> None:
     else:
         console.print("[bold red]did not meet this run's own success criteria[/bold red]")
         raise SystemExit(1)
+
+
+@main.group(name="registry-server")
+def registry_server_group() -> None:
+    """Intelligence Fabric first slice — run a real HTTP registry server other machines can point --registry-url at."""
+
+
+@registry_server_group.command(name="start")
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--host", default="127.0.0.1", show_default=True)
+@click.option("--port", type=int, default=8420, show_default=True)
+def registry_server_start(registry_dir: Path, host: str, port: int) -> None:
+    """Run a registry server in the foreground (Ctrl+C to stop). Storage is
+    still a local directory of *.yaml files — the network boundary is what's
+    new, not the storage mechanism (see registry_server.py's module docstring)."""
+    server = RegistryServer(registry_dir=registry_dir, host=host, port=port)
+    console.print(f"[green]registry server listening[/green] on {escape(server.url)} (storage: {escape(str(registry_dir))})")
+    console.print("Point clients at it with --registry-url " + server.url + " — Ctrl+C to stop.")
+    server.serve_forever()
 
 
 if __name__ == "__main__":

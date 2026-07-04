@@ -26,7 +26,7 @@ from pathlib import Path
 
 from thinkingfabric import history
 from thinkingfabric.contract import contract_key
-from thinkingfabric.registry import DEFAULT_REGISTRY_DIR, search
+from thinkingfabric.registry import DEFAULT_REGISTRY_DIR, LocalFileRegistry, RegistryBackend
 from thinkingfabric.trust import compute_trust
 
 
@@ -86,6 +86,7 @@ def plan(
     min_trust: float | None = None,
     allowed_permissions: frozenset[str] | set[str] = frozenset(),
     allowed_capability_ids: frozenset[str] | set[str] | None = None,
+    registry_backend: RegistryBackend | None = None,
 ) -> ExecutionTrace:
     """Search the registry for `query`, score and filter candidates, and pick
     the best one — highest computed trust, tie-broken by lowest cost.
@@ -97,11 +98,21 @@ def plan(
     `allowed_permissions`, there's no inherent risk in leaving this open, so
     it doesn't default-deny. When a caller (a `behavior.BehaviorSession`)
     passes a concrete set, any candidate whose id isn't in it is rejected.
+
+    `registry_backend` defaults to None, meaning a `LocalFileRegistry` built
+    from `registry_dir` — existing callers that only ever passed
+    `registry_dir` are unaffected. Passing a `registry_remote.RemoteRegistry`
+    instance instead is what actually proves the Planner depends on the
+    `RegistryBackend` interface, not a hardcoded local-directory
+    implementation (Dependency Inversion, WHITEPAPER.md's Intelligence
+    Fabric) — see tests/test_registry_remote.py for a real end-to-end plan
+    against a real HTTP registry server, not just a CRUD round-trip.
     """
     allowed_permissions = frozenset(allowed_permissions)
     if allowed_capability_ids is not None:
         allowed_capability_ids = frozenset(allowed_capability_ids)
-    candidates = search(query, registry_dir)
+    backend = registry_backend or LocalFileRegistry(registry_dir)
+    candidates = backend.search(query)
     scored: list[tuple[CandidateScore, dict]] = []
 
     for contract in candidates:

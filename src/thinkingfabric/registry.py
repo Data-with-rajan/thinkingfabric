@@ -36,8 +36,11 @@ import shutil
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+import yaml
+
 from thinkingfabric import _yaml
 from thinkingfabric.contract import contract_key, load_and_validate
+from thinkingfabric.schema import validate
 
 DEFAULT_REGISTRY_DIR = Path.home() / ".thinkingfabric" / "registry"
 
@@ -127,18 +130,30 @@ class RegistryBackend(Protocol):
     federated/remote registries (WHITEPAPER.md §6, "Intelligence Fabric")
     are meant to satisfy this same shape."""
 
-    def publish(self, contract_path: str | Path) -> Path: ...
+    def publish(self, contract_path: str | Path) -> Path | str: ...
     def list_all(self) -> list[dict]: ...
     def search(self, query: str) -> list[dict]: ...
     def get(self, capability_id: str, version: str | None = None) -> dict | None: ...
 
+    # publish()'s return type is Path | str, not just Path: LocalFileRegistry
+    # copies a real file and can point back to it; registry_remote.RemoteRegistry
+    # has no local file to point to once a contract has been POSTed to a
+    # server, so it returns the id@version key as a plain string instead.
+
 
 class LocalFileRegistry:
-    """Phase 1's one `RegistryBackend`: a local directory of `*.yaml`
-    contract files plus a self-healing index (`_ContractIndex`)."""
+    """Phase 1's one local `RegistryBackend`: a directory of `*.yaml`
+    contract files plus a self-healing index (`_ContractIndex`). Also used
+    server-side by `registry_server.RegistryServer` — the Intelligence
+    Fabric's first slice (see that module) is a thin HTTP facade in front
+    of exactly this same class, not a different storage mechanism."""
 
     def __init__(self, registry_dir: Path = DEFAULT_REGISTRY_DIR):
         self.registry_dir = registry_dir
+
+    def _index_new_entry(self, dest: Path, contract: dict) -> None:
+        index = _ContractIndex(self.registry_dir)
+        index.append(dest.name, dest.stat().st_mtime, contract)
 
     def publish(self, contract_path: str | Path) -> Path:
         """Validate a contract file, copy it into the registry keyed by
@@ -147,8 +162,21 @@ class LocalFileRegistry:
         self.registry_dir.mkdir(parents=True, exist_ok=True)
         dest = self.registry_dir / f"{contract_key(contract)}.yaml"
         shutil.copy(str(contract_path), str(dest))
-        index = _ContractIndex(self.registry_dir)
-        index.append(dest.name, dest.stat().st_mtime, contract)
+        self._index_new_entry(dest, contract)
+        return dest
+
+    def publish_contract(self, contract: dict) -> Path:
+        """Like publish(), but for an already-parsed dict rather than a file
+        path — there's no original file to copy byte-for-byte once a
+        contract has arrived as a JSON body over HTTP (registry_server.py),
+        so it's re-serialized to YAML instead. Still validated here too
+        (defense in depth: a server shouldn't trust that a client actually
+        ran load_and_validate before sending it)."""
+        validate(contract)
+        self.registry_dir.mkdir(parents=True, exist_ok=True)
+        dest = self.registry_dir / f"{contract_key(contract)}.yaml"
+        dest.write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
+        self._index_new_entry(dest, contract)
         return dest
 
     def list_all(self) -> list[dict]:
