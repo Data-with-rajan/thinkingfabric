@@ -8,6 +8,8 @@ TIME_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-convert.capability.yaml"
 FETCH_EXAMPLE = REPO_ROOT / "EXAMPLES" / "web-fetch.capability.yaml"
 RESEARCH_AGENT_BEHAVIOR_EXAMPLE = REPO_ROOT / "EXAMPLES" / "research-agent.behavior.yaml"
 TIME_CONVERT_RUN_EXECUTION_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-convert-run.execution.yaml"
+GIT_STATUS_EXAMPLE = REPO_ROOT / "EXAMPLES" / "git-status.capability.yaml"
+GIT_LOG_EXAMPLE = REPO_ROOT / "EXAMPLES" / "git-log.capability.yaml"
 
 
 @pytest.fixture
@@ -44,6 +46,33 @@ def time_convert_run_execution_path() -> Path:
     """Targets time.convert directly with a JSON Schema its real output
     must satisfy — matches what `populated_registry` publishes."""
     return TIME_CONVERT_RUN_EXECUTION_EXAMPLE
+
+
+@pytest.fixture
+def git_status_example_path() -> Path:
+    """Wraps the real, officially published `mcp-server-git` — zero network,
+    zero credentials, and needs no fixed launch-time repo path (unlike
+    time-convert's --local-timezone): every tool call takes repo_path as a
+    per-call argument instead, confirmed by connecting live and inspecting
+    the real tool schema before writing this contract."""
+    return GIT_STATUS_EXAMPLE
+
+
+@pytest.fixture
+def git_log_example_path() -> Path:
+    return GIT_LOG_EXAMPLE
+
+
+@pytest.fixture
+def git_registry(registry_dir: Path):
+    """Separate from populated_registry (which several Behavior/Execution
+    Contract fixtures depend on having exactly time.convert + github.search.code)
+    to avoid coupling unrelated test concerns together."""
+    from thinkingfabric import registry
+
+    registry.publish(GIT_STATUS_EXAMPLE, registry_dir)
+    registry.publish(GIT_LOG_EXAMPLE, registry_dir)
+    return registry_dir
 
 
 @pytest.fixture

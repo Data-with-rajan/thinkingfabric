@@ -25,6 +25,8 @@ thinkingfabric/
 │   ├── github-search-code.capability.yaml
 │   ├── time-convert.capability.yaml
 │   ├── web-fetch.capability.yaml
+│   ├── git-status.capability.yaml
+│   ├── git-log.capability.yaml
 │   ├── research-agent.behavior.yaml
 │   └── time-convert-run.execution.yaml
 ├── src/thinkingfabric/            # the reference implementation (pip installable, `tf` CLI)
@@ -48,6 +50,7 @@ thinkingfabric/
 │   ├── test_history.py            # execution log recording + success-rate computation
 │   ├── test_behavior.py           # Behavior Contract schema/risk-parity/BehaviorSession enforcement
 │   ├── test_execution_contract.py # Execution Contract schema/resolution/constraints/output-validation
+│   ├── test_git_examples.py       # git-status/git-log real execution against this repo's own .git
 │   ├── test_a2a.py                # real A2A adapter tests (marker: a2a)
 │   └── fixtures/reverse_text_agent.py   # minimal real A2A agent (official a2a-sdk), test-only
 ```

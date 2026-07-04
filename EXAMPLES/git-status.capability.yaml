@@ -1,0 +1,74 @@
+# Wraps the REAL, officially published MCP reference server `mcp-server-git`
+# (pip install mcp-server-git — github.com/modelcontextprotocol/servers).
+# Zero network dependency, zero credentials — operates on a local git
+# repository, and can be run against literally any repo the caller names.
+#
+# Real discovery from connecting live (mcp/list_tools()): `-r/--repository`
+# at launch is NOT required — every tool takes repo_path as a per-call
+# argument instead, so this contract needs no fixed launch.args at all,
+# unlike time-convert.capability.yaml's --local-timezone. That's a cleaner
+# fit for the model: launch config stays empty, the caller's `--arg
+# repo_path=...` decides which repo to inspect each time.
+#
+# Validate against: ../SPEC/capability.schema.json
+
+id: git.status
+version: 1.0.0
+publisher: thinkingfabric-community
+purpose: Show the working tree status of a local git repository.
+
+wraps:
+  protocol: mcp
+  reference: "pypi.org/project/mcp-server-git (official MCP reference server)"
+  tool_name: git_status
+  launch:
+    command: mcp-server-git
+    args: []
+
+capabilities:
+  - git.status
+
+limitations:
+  - Read-only reporting only — cannot stage, commit, or otherwise modify the repository.
+  - repo_path must point to an existing local git working tree readable by the caller.
+
+inputs:
+  type: object
+  required: [repo_path]
+  properties:
+    repo_path:
+      type: string
+      description: Filesystem path to the git repository to inspect.
+
+outputs:
+  type: string
+  description: Human-readable working-tree status text (branch, staged/unstaged changes) — not structured JSON, confirmed by a live call.
+
+permissions:
+  - filesystem
+
+dependencies: []
+
+quality:
+  latency_p50_ms: 32
+  latency_p95_ms: 39
+  benchmarks:
+    - name: successful_call_rate
+      score: 1.0
+      n: 5
+
+trust:
+  score: 70
+  security_review: self-attested
+  publisher_verified: true
+
+economics:
+  model: free
+  cost_per_call_usd: 0.0
+
+compatibility:
+  runtime_min_version: "0.1.0"
+  regions: [us, eu]
+
+lifecycle: stable
+license: MIT

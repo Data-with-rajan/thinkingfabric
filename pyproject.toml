@@ -19,7 +19,7 @@ dependencies = [
 # and test suite wrap: real, officially published MCP reference servers
 # (github.com/modelcontextprotocol/servers), not anything written for this repo.
 [project.optional-dependencies]
-examples = ["mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1"]
+examples = ["mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1", "mcp-server-git>=2025.1"]
 # a2a-sdk is only imported lazily inside A2aAdapter — not a base dependency,
 # since most contracts wrap mcp, not a2a. uvicorn runs tests/fixtures'
 # reverse_text_agent.py, the minimal real A2A agent the adapter is tested
@@ -27,7 +27,7 @@ examples = ["mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1"]
 a2a = ["a2a-sdk[http-server]>=1.0", "uvicorn>=0.30"]
 dev = [
     "pytest>=8.0", "psutil>=6.0", "ruff>=0.11", "bandit>=1.8",
-    "mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1",
+    "mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1", "mcp-server-git>=2025.1",
     "a2a-sdk[http-server]>=1.0", "uvicorn>=0.30",
 ]
 

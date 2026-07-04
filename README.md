@@ -66,7 +66,8 @@ Everything above the Planner is a contract (a YAML file, schema-validated); ever
 | `time-convert.capability.yaml` | [`mcp-server-time`](https://pypi.org/project/mcp-server-time/) (official MCP reference server) | nothing — no network, no credentials | test suite, stress tests, Quickstart below |
 | `web-fetch.capability.yaml` | [`mcp-server-fetch`](https://pypi.org/project/mcp-server-fetch/) (official MCP reference server) | real outbound internet, no credentials | tests marked `network` |
 | `github-search-code.capability.yaml` | `@modelcontextprotocol/server-github` (deprecated npm reference server) | `npx`; a `GITHUB_PERSONAL_ACCESS_TOKEN` for the final authenticated call | launch + handshake + input validation run live in `pytest -m network` |
-| `research-agent.behavior.yaml` | restricts an agent to exactly the two capabilities above | both published in the registry first | `tf behavior validate/inspect/run` |
+| `git-status.capability.yaml` / `git-log.capability.yaml` | [`mcp-server-git`](https://pypi.org/project/mcp-server-git/) (official MCP reference server) | nothing — no network, no credentials, no fixed launch config (repo_path is a per-call argument) | test suite (runs against this very repo's `.git`) |
+| `research-agent.behavior.yaml` | restricts an agent to exactly time-convert and github-search-code | both published in the registry first | `tf behavior validate/inspect/run` |
 | `time-convert-run.execution.yaml` | pins down one specific `time.convert` call with a cost/latency/trust budget and an output schema | `time-convert` published first | `tf execution validate/inspect/run` |
 
 Install the example servers with `pip install -e ".[examples]"`. Nothing here is custom-built for this repo — every wrapped server is real and independently published.

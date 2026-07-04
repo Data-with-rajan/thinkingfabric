@@ -1,0 +1,72 @@
+# Wraps the same real `mcp-server-git` reference server as
+# git-status.capability.yaml — see that file's header for the
+# no-launch-args-needed discovery. This one exercises the tool's optional
+# arguments (max_count) instead of a single required repo_path only.
+#
+# Validate against: ../SPEC/capability.schema.json
+
+id: git.log
+version: 1.0.0
+publisher: thinkingfabric-community
+purpose: Show the commit history of a local git repository.
+
+wraps:
+  protocol: mcp
+  reference: "pypi.org/project/mcp-server-git (official MCP reference server)"
+  tool_name: git_log
+  launch:
+    command: mcp-server-git
+    args: []
+
+capabilities:
+  - git.log
+
+limitations:
+  - Read-only — cannot rewrite or modify history.
+  - repo_path must point to an existing local git working tree readable by the caller.
+  - start_timestamp/end_timestamp filtering exists on the live tool but is not declared here — only the fields actually exercised during live testing are listed.
+
+inputs:
+  type: object
+  required: [repo_path]
+  properties:
+    repo_path:
+      type: string
+      description: Filesystem path to the git repository to inspect.
+    max_count:
+      type: integer
+      default: 10
+      description: Maximum number of commits to return.
+
+outputs:
+  type: string
+  description: Human-readable commit log text (hash, author, date, message per commit) — not structured JSON, confirmed by a live call.
+
+permissions:
+  - filesystem
+
+dependencies: []
+
+quality:
+  latency_p50_ms: 106
+  latency_p95_ms: 129
+  benchmarks:
+    - name: successful_call_rate
+      score: 1.0
+      n: 5
+
+trust:
+  score: 70
+  security_review: self-attested
+  publisher_verified: true
+
+economics:
+  model: free
+  cost_per_call_usd: 0.0
+
+compatibility:
+  runtime_min_version: "0.1.0"
+  regions: [us, eu]
+
+lifecycle: stable
+license: MIT
