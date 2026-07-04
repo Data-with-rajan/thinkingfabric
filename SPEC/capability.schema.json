@@ -62,7 +62,7 @@
           "type": "object",
           "description": "Optional memory/CPU-time ceiling enforced on the spawned process (see sandbox.py). This is resource containment, not full OS-level sandboxing — it stops a runaway or malicious process from consuming unbounded memory/CPU, but does not restrict network or filesystem access (permissions in the top-level schema is the selection-time gate for that; see SECURITY.md for the honest boundary).",
           "properties": {
-            "max_memory_mb": { "type": "integer", "minimum": 1, "description": "Virtual memory ceiling in MB (POSIX: RLIMIT_AS via ulimit -v; Windows: Job Object ProcessMemoryLimit)." },
+            "max_memory_mb": { "type": "integer", "minimum": 1, "description": "Virtual memory ceiling in MB (Linux: RLIMIT_AS via ulimit -v; Windows: Job Object ProcessMemoryLimit). Reliably enforced on Linux and Windows only — applied on macOS too but not reliably enforced there, a real macOS kernel characteristic found via CI, not a ThinkingFabric limitation (see sandbox.py)." },
             "max_cpu_seconds": { "type": "integer", "minimum": 1, "description": "CPU time ceiling in seconds (POSIX: RLIMIT_CPU via ulimit -t; Windows: Job Object PerProcessUserTimeLimit)." }
           }
         }

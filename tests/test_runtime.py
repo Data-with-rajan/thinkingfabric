@@ -57,7 +57,12 @@ def test_execute_with_generous_resource_limits_still_succeeds(time_example_path)
     assert result.is_error is False
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only: ulimit/sh")
+@pytest.mark.skipif(
+    sys.platform in ("win32", "darwin"),
+    reason="memory-limit enforcement: POSIX ulimit -v is Linux-only in practice — found via real CI, "
+    "not assumed: macOS's XNU kernel doesn't reliably enforce RLIMIT_AS (see tests/test_sandbox.py's "
+    "pytestmark_memory_enforcement comment); Windows uses a different mechanism tested separately",
+)
 @pytest.mark.security
 def test_execute_with_unreasonably_tight_memory_limit_fails_cleanly(time_example_path):
     """Real enforcement through the actual Runtime, not just sandbox.py in

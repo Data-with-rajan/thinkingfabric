@@ -24,12 +24,21 @@ wraps:
     max_cpu_seconds: 30
 ```
 
-Real, cross-platform-verified memory and CPU-time caps on a Capability Contract's spawned subprocess (`sandbox.py`) — not full OS-level sandboxing (no seccomp, no network namespace, no filesystem jail; see "What this is not" below). Scoped down from full sandboxing after finding, mid-design, that seccomp/network-namespace tooling is Linux-only with no Windows/macOS equivalent — building all three properly was a separate, much larger effort than declaring the gap and moving on.
+Real memory and CPU-time caps on a Capability Contract's spawned subprocess (`sandbox.py`), verified against real CI across Linux/macOS/Windows rather than assumed to generalize from one dev machine — not full OS-level sandboxing (no seccomp, no network namespace, no filesystem jail; see "What this is not" below). Scoped down from full sandboxing after finding, mid-design, that seccomp/network-namespace tooling is Linux-only with no Windows/macOS equivalent — building all three properly was a separate, much larger effort than declaring the gap and moving on.
 
 A real constraint found while building this, not assumed: the `mcp` SDK's `stdio_client()` spawns the child process internally and never exposes its PID through its public API, so "get the PID, then call `resource.prlimit(pid, ...)`" is a non-starter on any platform. Two structurally different real mechanisms are used instead:
 
-- **POSIX (Linux, macOS)** — the launch command is wrapped in a small `sh -c` invocation that calls the `ulimit` shell builtin (`RLIMIT_AS` for memory, `RLIMIT_CPU` for CPU seconds) before exec-ing the real command, so limits are inherited without ever needing the spawned process's PID. Verified for real: a process trying to allocate 500MB under a 32MB `ulimit -v` is killed by the OS (`tests/test_sandbox.py::test_posix_memory_limit_actually_kills_a_memory_hungry_process`); a generous limit doesn't interfere with normal allocations; a CPU-spinning process under a 1-second `ulimit -t` is killed within that budget, not left running.
-- **Windows** — no `ulimit`-equivalent shell builtin exists (verified directly: `ulimit -t` fails with "cannot modify limit: Invalid argument" even under a POSIX-compatible shell on Windows, since the OS has no `RLIMIT_CPU` concept at all). Instead, the actual spawned process is located by PID (`psutil`, matching a new child process by name after the connection is established) and assigned to a Job Object with `ProcessMemoryLimit`/`PerProcessUserTimeLimit` via `pywin32`. Verified for real on a live Windows machine: a process trying to allocate 500MB under a 32MB Job Object memory limit is killed by the OS.
+- **POSIX (Linux, macOS)** — the launch command is wrapped in a small `sh -c` invocation that calls the `ulimit` shell builtin (`RLIMIT_AS` for memory, `RLIMIT_CPU` for CPU seconds) before exec-ing the real command, so limits are inherited without ever needing the spawned process's PID.
+- **Windows** — no `ulimit`-equivalent shell builtin exists (verified directly: `ulimit -t` fails with "cannot modify limit: Invalid argument" even under a POSIX-compatible shell on Windows, since the OS has no `RLIMIT_CPU` concept at all). Instead, the actual spawned process is located by PID (`psutil`, matching a new child process by name after the connection is established) and assigned to a Job Object with `ProcessMemoryLimit`/`PerProcessUserTimeLimit` via `pywin32`.
+
+**What's actually enforced, per-platform — found via real CI, not assumed:**
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| `max_cpu_seconds` | ✅ enforced (`ulimit -t`) | ✅ enforced (`ulimit -t`) | ✅ enforced (Job Object `PerProcessUserTimeLimit`) |
+| `max_memory_mb` | ✅ enforced (`ulimit -v`) | ⚠️ applied, not reliably enforced | ✅ enforced (Job Object `ProcessMemoryLimit`) |
+
+The macOS memory gap is real and was found by CI itself, not local testing: a process allocating 500MB under a nominal 32MB `ulimit -v` ceiling exited successfully (code 0) on `macos-latest` instead of being killed, while the identical CPU-time test passed there. This matches a well-documented characteristic of macOS's XNU kernel — its VM subsystem doesn't tie process termination to address-space limits the way Linux and Windows do — not a bug in `wrap_command_posix()`. `tests/test_sandbox.py` and `tests/test_runtime.py` skip the memory-*enforcement* assertion specifically on macOS (documenting why in the skip reason) while still running the CPU-time enforcement test there, since that one genuinely passes.
 
 **Behavior Contract integration:** `risk.require_sandbox: true` now has real teeth — `behavior.check_sandbox_requirement()` rejects any Behavior Contract that requires a sandbox but allows a capability with no `wraps.resource_limits` declared, rather than being a purely declarative field with no subsystem checking it.
 

@@ -43,6 +43,19 @@ it on. Two different real mechanisms are used instead:
     isn't installed, this degrades to no limit being applied rather than
     crashing the call — the underlying MCP call still completes or fails on
     its own merits.
+
+Found via real CI on real macOS hardware, not assumed (a local dev machine
+can't verify this): `max_memory_mb`'s `ulimit -v` (RLIMIT_AS) is applied on
+macOS but not reliably enforced — a process allocating 500MB under a
+nominal 32MB ceiling exits successfully instead of being killed. This is a
+well-documented characteristic of macOS's XNU kernel (its VM subsystem
+doesn't tie process termination to address-space limits the way Linux and
+Windows do), not a bug in `wrap_command_posix()` — `max_cpu_seconds`'s
+`ulimit -t` (RLIMIT_CPU) works correctly on macOS, confirmed by CI. So in
+practice: `max_cpu_seconds` is reliably enforced on Linux, macOS, and
+Windows; `max_memory_mb` is reliably enforced on Linux and Windows only —
+still applied on macOS (harmless, and does constrain some allocation
+patterns), just not guaranteed to kill an over-budget process there.
 """
 
 from __future__ import annotations
