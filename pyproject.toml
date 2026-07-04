@@ -25,10 +25,16 @@ examples = ["mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1", "mcp-server-g
 # reverse_text_agent.py, the minimal real A2A agent the adapter is tested
 # against (no generic pip-installable reference A2A agent exists, unlike MCP).
 a2a = ["a2a-sdk[http-server]>=1.0", "uvicorn>=0.30"]
+# wraps.resource_limits enforcement (sandbox.py): POSIX needs nothing extra
+# (sh/ulimit are part of the OS); Windows needs pywin32 for Job Objects and
+# psutil to locate the spawned process by PID (the mcp SDK never exposes
+# it directly — see sandbox.py's module docstring).
+sandbox = ["psutil>=6.0", "pywin32>=306; sys_platform == 'win32'"]
 dev = [
     "pytest>=8.0", "psutil>=6.0", "ruff>=0.11", "bandit>=1.8",
     "mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1", "mcp-server-git>=2025.1",
     "a2a-sdk[http-server]>=1.0", "uvicorn>=0.30",
+    "pywin32>=306; sys_platform == 'win32'",
 ]
 
 [project.scripts]

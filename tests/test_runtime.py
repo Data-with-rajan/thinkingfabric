@@ -8,6 +8,7 @@ needs real network access and is marked accordingly.
 """
 
 import json
+import sys
 import time
 
 import pytest
@@ -42,6 +43,31 @@ def test_execute_without_launch_spec_raises_clear_error():
         assert False, "expected RuntimeError_"
     except RuntimeError_ as e:
         assert "wraps.launch" in str(e)
+
+
+@pytest.mark.security
+def test_execute_with_generous_resource_limits_still_succeeds(time_example_path):
+    """A resource limit generous enough to never matter must not interfere
+    with a normal, successful call — proving wraps.resource_limits is wired
+    through the real Runtime, not just tested in isolation in
+    tests/test_sandbox.py, without accidentally breaking the golden path."""
+    contract = load_and_validate(time_example_path)
+    contract["wraps"]["resource_limits"] = {"max_memory_mb": 512, "max_cpu_seconds": 30}
+    result = execute(contract, {"source_timezone": "UTC", "time": "09:00", "target_timezone": "UTC"})
+    assert result.is_error is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only: ulimit/sh")
+@pytest.mark.security
+def test_execute_with_unreasonably_tight_memory_limit_fails_cleanly(time_example_path):
+    """Real enforcement through the actual Runtime, not just sandbox.py in
+    isolation: a memory ceiling far below what mcp-server-time (a real
+    Python process) needs just to start must cause the connection to fail,
+    surfaced as a clean is_error result — not a crash, not a silent no-op."""
+    contract = load_and_validate(time_example_path)
+    contract["wraps"]["resource_limits"] = {"max_memory_mb": 8}
+    result = execute(contract, {"source_timezone": "UTC", "time": "09:00", "target_timezone": "UTC"}, timeout_s=15)
+    assert result.is_error is True
 
 
 def test_execute_batch_reuses_one_connection_and_is_faster(time_example_path):

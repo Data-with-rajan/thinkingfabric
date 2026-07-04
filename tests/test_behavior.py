@@ -79,6 +79,37 @@ def test_check_risk_parity_rejects_low_ceiling_for_medium_risk_capability(popula
     assert "medium" in exc_info.value.errors[0]
 
 
+def test_check_sandbox_requirement_ignored_when_not_required(populated_registry):
+    """require_sandbox absent/false must not affect anything — every
+    existing capability in EXAMPLES/ has no resource_limits declared, and
+    that must keep working."""
+    contract = {"risk": {"require_sandbox": False}}
+    resolved = behavior.resolve_allowed_capabilities({"tools": {"allowed_capabilities": ["time.convert"]}}, populated_registry)
+    behavior.check_sandbox_requirement(contract, resolved)  # should not raise
+
+
+def test_check_sandbox_requirement_rejects_capability_without_resource_limits(populated_registry):
+    """time.convert declares no wraps.resource_limits — a contract requiring
+    a sandbox must reject it, the real fix that gives require_sandbox actual
+    teeth instead of being purely declarative."""
+    contract = {"risk": {"require_sandbox": True}}
+    resolved = behavior.resolve_allowed_capabilities({"tools": {"allowed_capabilities": ["time.convert"]}}, populated_registry)
+    with pytest.raises(behavior.BehaviorContractError) as exc_info:
+        behavior.check_sandbox_requirement(contract, resolved)
+    assert "time.convert" in exc_info.value.errors[0]
+    assert "resource_limits" in exc_info.value.errors[0]
+
+
+def test_check_sandbox_requirement_passes_when_resource_limits_declared(populated_registry):
+    contract = {"risk": {"require_sandbox": True}}
+    capability_with_limits = {
+        "id": "sandboxed.tool",
+        "version": "1.0.0",
+        "wraps": {"protocol": "mcp", "reference": "x", "resource_limits": {"max_memory_mb": 256}},
+    }
+    behavior.check_sandbox_requirement(contract, [capability_with_limits])  # should not raise
+
+
 def test_load_and_validate_end_to_end(research_agent_behavior_path, populated_registry):
     contract = behavior.load_and_validate(research_agent_behavior_path, populated_registry)
     assert contract["contract_id"] == "research.agent.v1"

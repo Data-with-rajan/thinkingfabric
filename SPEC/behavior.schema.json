@@ -74,7 +74,7 @@
         },
         "require_sandbox": {
           "type": "boolean",
-          "description": "Declared only — ThinkingFabric has no OS-level sandboxing layer yet (see README.md 'What's real vs. not yet')."
+          "description": "ENFORCED at contract-validation time: if true, every capability in tools.allowed_capabilities must declare wraps.resource_limits (sandbox.py's real memory/CPU-time caps) — see behavior.check_sandbox_requirement. Not full OS-level isolation (no network/filesystem containment; see SECURITY.md)."
         },
         "logging_required": {
           "type": "boolean",

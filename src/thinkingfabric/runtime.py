@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -41,6 +42,8 @@ from typing import Any
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
+from thinkingfabric import sandbox
 
 DEFAULT_TIMEOUT_S = 30.0
 
@@ -173,6 +176,22 @@ class McpStdioAdapter(ProtocolAdapter):
         results = await self.execute_batch(contract, [arguments], timeout_s)
         return results[0]
 
+    @staticmethod
+    async def _apply_windows_resource_limits(original_command: str, resource_limits: dict, launch_started_at: float) -> None:
+        """Best-effort: a benign race (the process already exited by the
+        time we look for it) is tolerated silently, since find_new_child_pid
+        returns None rather than raising for that case. pywin32 missing
+        raises SandboxError, which propagates up into execute_batch()'s own
+        except* Exception handler and surfaces as a clean is_error result —
+        a declared resource limit ThinkingFabric can't actually enforce is a
+        real problem worth surfacing, not something to silently skip (the
+        same reasoning behind the permissions gate failing closed, not open)."""
+        pid = await asyncio.to_thread(sandbox.find_new_child_pid, original_command, launch_started_at)
+        if pid is not None:
+            await asyncio.to_thread(
+                sandbox.apply_windows_job_limits, pid, resource_limits.get("max_memory_mb"), resource_limits.get("max_cpu_seconds")
+            )
+
     async def execute_batch(
         self, contract: dict, arguments_list: list[dict], timeout_s: float
     ) -> list[ExecutionResult]:
@@ -181,11 +200,25 @@ class McpStdioAdapter(ProtocolAdapter):
         previously spawned N fresh subprocesses (dominating measured latency
         for fast tools far more than the tool itself did)."""
         wraps, tool_name = self._require_launch(contract)
+        original_command = wraps["launch"]["command"]
+        command, args = original_command, wraps["launch"]["args"]
+        resource_limits = wraps.get("resource_limits")
+
+        # POSIX limits are baked into the launch command itself (see
+        # sandbox.py's module docstring for why — no PID is ever needed);
+        # the Windows path needs the actual spawned PID instead, obtained
+        # after the connection is established, further down.
+        if resource_limits and sys.platform != "win32":
+            command, args = sandbox.wrap_command_posix(
+                command, args, resource_limits.get("max_memory_mb"), resource_limits.get("max_cpu_seconds")
+            )
+
         params = StdioServerParameters(
-            command=wraps["launch"]["command"],
-            args=wraps["launch"]["args"],
+            command=command,
+            args=args,
             env=_least_privilege_env(wraps),
         )
+        launch_started_at = time.monotonic()
 
         # Two layers of error handling, deliberately: _call_once() already
         # catches per-call failures (a bad tool argument, an upstream
@@ -218,6 +251,8 @@ class McpStdioAdapter(ProtocolAdapter):
                             await asyncio.wait_for(session.initialize(), timeout=timeout_s)
                         except TimeoutError:
                             raise RuntimeError_(f"MCP handshake timed out after {timeout_s}s") from None
+                        if resource_limits and sys.platform == "win32":
+                            await self._apply_windows_resource_limits(original_command, resource_limits, launch_started_at)
                         for arguments in arguments_list:
                             results.append(await self._call_once(session, contract, tool_name, arguments, timeout_s))
             except* Exception as eg:

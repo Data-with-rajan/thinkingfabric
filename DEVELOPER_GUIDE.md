@@ -43,6 +43,7 @@ thinkingfabric/
 │   ├── execution_contract.py      # Execution Contract: schema/resolution/constraints + output-schema validation
 │   ├── registry_server.py         # Intelligence Fabric first slice: real HTTP registry server (stdlib http.server)
 │   ├── registry_remote.py         # RemoteRegistry — the RegistryBackend client half (stdlib urllib)
+│   ├── sandbox.py                 # wraps.resource_limits: real memory/CPU-time caps (POSIX ulimit / Windows Job Objects)
 │   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/benchmark/keygen/sign/verify/behavior/execution/registry-server)
 │   ├── _yaml.py                   # fast + verified-safe YAML loading
 │   └── schemas/{capability,behavior,execution}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
@@ -54,6 +55,7 @@ thinkingfabric/
 │   ├── test_execution_contract.py # Execution Contract schema/resolution/constraints/output-validation
 │   ├── test_git_examples.py       # git-status/git-log real execution against this repo's own .git
 │   ├── test_registry_remote.py    # real HTTP registry server/client round trips + a federated plan-then-run
+│   ├── test_sandbox.py            # real memory/CPU-time enforcement (kills an over-budget process for real)
 │   ├── test_a2a.py                # real A2A adapter tests (marker: a2a)
 │   └── fixtures/reverse_text_agent.py   # minimal real A2A agent (official a2a-sdk), test-only
 ```

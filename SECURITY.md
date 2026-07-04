@@ -13,7 +13,27 @@ A real gap, found by directly checking rather than assuming: `permissions` was a
 
 The same gate is reusable by a Behavior Contract: `execution.allowed_permissions` in a `.behavior.yaml` file is forwarded straight into this mechanism by `BehaviorSession` — see `behavior.py`.
 
-**What this is not:** a selection-time gate, not OS-level sandboxing. It stops the Planner from *choosing* to run something that declares more access than you've allowed — it can't stop a process you've explicitly allowed from misusing that access (no seccomp, no network namespace, no filesystem jail). Real protection against a genuinely malicious binary still requires OS-level sandboxing, which is not implemented.
+**What this is not:** a selection-time gate, not OS-level sandboxing. It stops the Planner from *choosing* to run something that declares more access than you've allowed — it can't stop a process you've explicitly allowed from misusing that access (no network namespace, no filesystem jail; see "Resource-limit sandboxing" below for what real containment does exist).
+
+## Resource-limit sandboxing
+
+```yaml
+wraps:
+  resource_limits:
+    max_memory_mb: 256
+    max_cpu_seconds: 30
+```
+
+Real, cross-platform-verified memory and CPU-time caps on a Capability Contract's spawned subprocess (`sandbox.py`) — not full OS-level sandboxing (no seccomp, no network namespace, no filesystem jail; see "What this is not" below). Scoped down from full sandboxing after finding, mid-design, that seccomp/network-namespace tooling is Linux-only with no Windows/macOS equivalent — building all three properly was a separate, much larger effort than declaring the gap and moving on.
+
+A real constraint found while building this, not assumed: the `mcp` SDK's `stdio_client()` spawns the child process internally and never exposes its PID through its public API, so "get the PID, then call `resource.prlimit(pid, ...)`" is a non-starter on any platform. Two structurally different real mechanisms are used instead:
+
+- **POSIX (Linux, macOS)** — the launch command is wrapped in a small `sh -c` invocation that calls the `ulimit` shell builtin (`RLIMIT_AS` for memory, `RLIMIT_CPU` for CPU seconds) before exec-ing the real command, so limits are inherited without ever needing the spawned process's PID. Verified for real: a process trying to allocate 500MB under a 32MB `ulimit -v` is killed by the OS (`tests/test_sandbox.py::test_posix_memory_limit_actually_kills_a_memory_hungry_process`); a generous limit doesn't interfere with normal allocations; a CPU-spinning process under a 1-second `ulimit -t` is killed within that budget, not left running.
+- **Windows** — no `ulimit`-equivalent shell builtin exists (verified directly: `ulimit -t` fails with "cannot modify limit: Invalid argument" even under a POSIX-compatible shell on Windows, since the OS has no `RLIMIT_CPU` concept at all). Instead, the actual spawned process is located by PID (`psutil`, matching a new child process by name after the connection is established) and assigned to a Job Object with `ProcessMemoryLimit`/`PerProcessUserTimeLimit` via `pywin32`. Verified for real on a live Windows machine: a process trying to allocate 500MB under a 32MB Job Object memory limit is killed by the OS.
+
+**Behavior Contract integration:** `risk.require_sandbox: true` now has real teeth — `behavior.check_sandbox_requirement()` rejects any Behavior Contract that requires a sandbox but allows a capability with no `wraps.resource_limits` declared, rather than being a purely declarative field with no subsystem checking it.
+
+**What this doesn't cover:** network access, filesystem access, or syscall filtering — an explicitly-permitted process can still make outbound connections or read/write files freely within its memory/CPU budget. Real protection against a genuinely malicious binary's network/filesystem behavior still requires seccomp/network-namespace-style sandboxing, which remains Linux-only tooling not built here.
 
 ## Signing
 
@@ -21,7 +41,7 @@ Real Ed25519 signing (`cryptography` library) — a valid signature proves the c
 
 ## Security testing, specifically — asked directly, answered precisely
 
-- **Data exfiltration** — the least-privilege env-passthrough fix and the permission-enforcement gate above are real, tested mitigations. What they don't cover: OS-level sandboxing of a process once it's been allowed to run (no seccomp/network-namespace/filesystem-jail) — an explicitly-permitted process can still misuse that access.
+- **Data exfiltration** — the least-privilege env-passthrough fix and the permission-enforcement gate above are real, tested mitigations. What they don't cover: network/filesystem sandboxing of a process once it's been allowed to run (no seccomp/network-namespace/filesystem-jail — resource-limit sandboxing above bounds memory/CPU, not network/filesystem access) — an explicitly-permitted process can still misuse that access.
 - **Prompt injection / indirect prompt injection** — one real instance found (below), documented and trust-penalized. Not systematically tested, and there is currently **no LLM anywhere in ThinkingFabric's own runtime path** — the Planner ranks by trust/cost score, not by an LLM reading tool output — so this isn't exploitable *within this codebase* today. It becomes a real risk the moment an LLM-based agent is built on top of ThinkingFabric to consume Capability Profiles/outputs (the whitepaper's long-term "Cognitive Engine" vision); nothing currently defends against that.
 - **Jailbreaks** — not applicable, not tested; no LLM component exists to jailbreak.
 
@@ -47,6 +67,6 @@ Found and fixed during this pass, not merely claimed: a Python-version mismatch 
 
 ## What security testing doesn't cover yet
 
-- **OS-level sandboxing** — no seccomp, network namespace, or filesystem jail around a process once it's been permitted to run.
-- **Behavior Contract's declarative-only fields** — `mission.*`, `risk.require_sandbox`, `risk.logging_required`, `ethics.*`, `governance.memory_policy`, `governance.data_residency` are schema-validated but not checked against any real subsystem — see `behavior.py`'s module docstring for exactly why each one isn't (no sandbox layer, no memory layer, intent isn't machine-checkable, etc).
+- **Network/filesystem sandboxing** — no seccomp, network namespace, or filesystem jail around a process once it's been permitted to run. Resource-limit sandboxing (above) bounds memory/CPU only.
+- **Behavior Contract's remaining declarative-only fields** — `mission.*`, `risk.logging_required`, `ethics.*`, `governance.memory_policy`, `governance.data_residency` are schema-validated but not checked against any real subsystem (`risk.require_sandbox` moved to enforced — see above) — see `behavior.py`'s module docstring for exactly why each remaining one isn't (no memory layer, intent isn't machine-checkable, etc).
 - **Publisher identity** — Ed25519 signatures prove content integrity and key possession, not that the key belongs to the claimed publisher (see "Signing" above).

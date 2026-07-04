@@ -1,7 +1,11 @@
 # Wraps the same real `mcp-server-git` reference server as
 # git-status.capability.yaml — see that file's header for the
 # no-launch-args-needed discovery. This one exercises the tool's optional
-# arguments (max_count) instead of a single required repo_path only.
+# arguments (max_count) instead of a single required repo_path only, and is
+# the worked example for wraps.resource_limits (see sandbox.py/SECURITY.md):
+# a generous but real memory/CPU ceiling on the spawned mcp-server-git
+# process, verified in tests/test_runtime.py to not interfere with a normal
+# call.
 #
 # Validate against: ../SPEC/capability.schema.json
 
@@ -17,6 +21,9 @@ wraps:
   launch:
     command: mcp-server-git
     args: []
+  resource_limits:
+    max_memory_mb: 256
+    max_cpu_seconds: 15
 
 capabilities:
   - git.log

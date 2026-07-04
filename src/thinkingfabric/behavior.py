@@ -23,12 +23,18 @@ being explicit about that split matters as much as the enforcement itself
                                        capability's *implied* risk (from its declared
                                        `permissions`, see implied_risk_level) must not
                                        exceed the contract's declared ceiling
+    - risk.require_sandbox          — checked once at construction: every allowed
+                                       capability must declare `wraps.resource_limits`
+                                       (sandbox.py's real memory/CPU-time enforcement) —
+                                       see check_sandbox_requirement. Not full OS-level
+                                       isolation (no network/filesystem containment; see
+                                       SECURITY.md), which is why this stays its own,
+                                       narrower check rather than folding into risk_level.
     - governance.hitl_required      — session refuses to execute unless given an
                                        `approve` callback that returns True for that call
 
   DECLARED ONLY, not enforced (no subsystem exists yet to check them against):
     - mission.*                     — descriptive context, not machine-checkable
-    - risk.require_sandbox          — no OS-level sandboxing layer exists (see README)
     - risk.logging_required         — history.record_execution() always runs regardless;
                                        this field isn't read to conditionally enable it
     - ethics.*                      — intent can't be verified from a schema field
@@ -170,14 +176,38 @@ def check_risk_parity(behavior_contract: dict, resolved_capabilities: list[dict]
         raise BehaviorContractError(violations)
 
 
+def check_sandbox_requirement(behavior_contract: dict, resolved_capabilities: list[dict]) -> None:
+    """If risk.require_sandbox is true, every allowed capability must
+    declare `wraps.resource_limits` — the real memory/CPU-time enforcement
+    sandbox.py provides (see runtime.py's McpStdioAdapter). This is
+    deliberately narrower than full OS-level sandboxing (no network or
+    filesystem containment — see SECURITY.md's honest boundary), which is
+    why it's checked separately from risk_level rather than folded into it:
+    a contract could have a low implied risk (no declared permissions) and
+    still be worth resource-limiting against a hung or memory-runaway
+    process, independent of what network/filesystem access it declares."""
+    if not behavior_contract.get("risk", {}).get("require_sandbox"):
+        return
+    violations = []
+    for cap in resolved_capabilities:
+        if not cap.get("wraps", {}).get("resource_limits"):
+            violations.append(
+                f"{contract_key(cap)} has no wraps.resource_limits declared, but this "
+                "Behavior Contract's risk.require_sandbox is true"
+            )
+    if violations:
+        raise BehaviorContractError(violations)
+
+
 def _validate_all(behavior_contract: dict, registry_dir: Path) -> list[dict]:
     """Shared by load_and_validate() (file-based, used by the CLI for early
     failure with good error messages) and BehaviorSession.__post_init__
     (dict-based, for programmatic callers that build a contract in memory) —
-    both need the same schema + resolution + risk-parity checks."""
+    both need the same schema + resolution + risk-parity + sandbox checks."""
     validate_schema(behavior_contract)
     resolved = resolve_allowed_capabilities(behavior_contract, registry_dir)
     check_risk_parity(behavior_contract, resolved)
+    check_sandbox_requirement(behavior_contract, resolved)
     return resolved
 
 
@@ -215,7 +245,7 @@ def render(behavior_contract: dict) -> Table:
     table.add_row("Timeout seconds [enforced]", str(execution.get("timeout_seconds", "—")))
     table.add_row("Allowed permissions [enforced]", ", ".join(execution.get("allowed_permissions", []) or []) or "none")
     table.add_row("Risk level [enforced: parity check]", risk.get("risk_level", "—"))
-    table.add_row("Require sandbox (declared only)", str(risk.get("require_sandbox", "—")))
+    table.add_row("Require sandbox [enforced: needs resource_limits]", str(risk.get("require_sandbox", "—")))
     table.add_row("Logging required (declared only)", str(risk.get("logging_required", "—")))
     table.add_row("HITL required [enforced]", str(governance.get("hitl_required", "—")))
     table.add_row("Memory policy (declared only)", governance.get("memory_policy", "—"))
