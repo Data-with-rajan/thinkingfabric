@@ -18,9 +18,10 @@ pytest -m stress        # scale/concurrency/adversarial-input tests
 pytest -m security      # security hardening regression tests (spawns real subprocesses, ~10-20s)
 pytest -m network       # tests needing real outbound internet (mcp-server-fetch, github-mcp-server via npx)
 pytest -m a2a           # real A2A adapter tests (needs a2a-sdk/uvicorn, starts a real local test agent)
+pytest -m semantic      # real embedding-based search tests (needs the 'semantic' extra, downloads a small model on first run)
 ```
 
-The default `pytest` run excludes `network`/`stress`/`security`/`a2a` (see `pyproject.toml`'s `addopts`) so a quick local run stays fast; all five together are what CI actually runs. Zero mocked MCP/A2A calls anywhere in the suite — every test that touches a protocol adapter talks to a real server or a real minimal test agent.
+The default `pytest` run excludes `network`/`stress`/`security`/`a2a`/`semantic` (see `pyproject.toml`'s `addopts`) so a quick local run stays fast; all six together are what CI actually runs. Zero mocked MCP/A2A calls anywhere in the suite — every test that touches a protocol adapter talks to a real server or a real minimal test agent.
 
 ## Linting and static analysis
 
@@ -47,6 +48,7 @@ CI additionally installs the actual built wheel (not `pip install -e .`) into a 
 - **`test`** — the default + stress + security suites across a 9-way OS × Python matrix (ubuntu/windows/macos × 3.11/3.12/3.13).
 - **`test-network`** — the real-server tests (`mcp-server-fetch`, `github-mcp-server` via `npx`), non-blocking since they depend on external services this repo doesn't control.
 - **`test-a2a`** — the real A2A adapter tests against `tests/fixtures/reverse_text_agent.py`; non-blocking until proven stable across more runs (real subprocess startup timing varied 3–28s locally under heavy session load).
+- **`test-semantic`** — the real embedding-based search tests (downloads a real ~65MB model from Hugging Face on first use); non-blocking until proven stable against CI's network conditions, same caution as `test-network`/`test-a2a`.
 - **`build`** — builds and installs the real wheel, smoke-tests the CLI against it.
 
 After the first push, the full 9-way matrix passed on the first attempt — notable because every line of code had, until then, only ever run on one Windows machine. The one thing that did fail on that first run was a test asserting the literal wording of `https://example.com`'s page content, which had drifted slightly from what local testing saw; loosened to check structure instead of exact copy, verified, green on the second run.

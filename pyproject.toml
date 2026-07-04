@@ -30,11 +30,17 @@ a2a = ["a2a-sdk[http-server]>=1.0", "uvicorn>=0.30"]
 # psutil to locate the spawned process by PID (the mcp SDK never exposes
 # it directly — see sandbox.py's module docstring).
 sandbox = ["psutil>=6.0", "pywin32>=306; sys_platform == 'win32'"]
+# `tf search --semantic`: real, local, offline embeddings via fastembed
+# (ONNX Runtime, no PyTorch) — chosen over sentence-transformers after
+# checking the actual footprint (fastembed + its default model is ~230MB
+# total; sentence-transformers pulls in PyTorch, multi-gigabyte).
+semantic = ["fastembed>=0.7"]
 dev = [
     "pytest>=8.0", "psutil>=6.0", "ruff>=0.11", "bandit>=1.8",
     "mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1", "mcp-server-git>=2025.1",
     "a2a-sdk[http-server]>=1.0", "uvicorn>=0.30",
     "pywin32>=306; sys_platform == 'win32'",
+    "fastembed>=0.7",
 ]
 
 [project.scripts]
@@ -60,10 +66,12 @@ testpaths = ["tests"]
 # include scale/concurrency/adversarial:   pytest -m stress
 # include security hardening (spawns real subprocesses, ~10-20s): pytest -m security
 # include real A2A adapter tests (needs a2a-sdk/uvicorn, slow subprocess startup): pytest -m a2a
-addopts = "-m 'not network and not stress and not security and not a2a'"
+# include real semantic search tests (needs the 'semantic' extra, downloads a small model on first run): pytest -m semantic
+addopts = "-m 'not network and not stress and not security and not a2a and not semantic'"
 markers = [
     "network: test requires real outbound internet access",
     "stress: heavier scale/concurrency/adversarial-input test, run explicitly",
     "security: security hardening regression test, run explicitly",
     "a2a: real A2A adapter test against a local fixture agent, run explicitly (needs a2a-sdk/uvicorn)",
+    "semantic: real embedding-based search test, run explicitly (needs the 'semantic' extra, downloads a small model on first run)",
 ]

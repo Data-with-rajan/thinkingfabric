@@ -71,6 +71,20 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest -m a2a -v
 
+  test-semantic:
+    runs-on: ubuntu-latest
+    # New (first CI run): downloads a real ~65MB embedding model from
+    # Hugging Face on first use — non-blocking until proven stable against
+    # a CI runner's network conditions, same caution as test-network/test-a2a.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[dev]"
+      - run: pytest -m semantic -v
+
   build:
     runs-on: ubuntu-latest
     steps:

@@ -17,6 +17,7 @@ from thinkingfabric import behavior as behavior_lib
 from thinkingfabric import capability_graph
 from thinkingfabric import execution_contract as execution_contract_lib
 from thinkingfabric import history, planner, registry, runtime, signing
+from thinkingfabric import semantic_search as semantic_search_lib
 from thinkingfabric import swarm as swarm_lib
 from thinkingfabric.contract import load_and_validate, load_contract_file
 from thinkingfabric.profile import render as render_profile
@@ -191,8 +192,31 @@ def list_cmd(registry_dir: Path) -> None:
 @click.argument("query")
 @click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
 @click.option("--registry-url", default=None, help="Search a remote tf registry-server instead of a local directory.")
-def search(query: str, registry_dir: Path, registry_url: str | None) -> None:
-    """Search the registry by capability id (dot-hierarchy prefix match), local by default or remote via --registry-url."""
+@click.option(
+    "--semantic",
+    is_flag=True,
+    help="Rank by real semantic similarity (embeddings) between QUERY and each capability's purpose, "
+    "instead of dot-hierarchy prefix matching. Needs the 'semantic' extra: pip install thinkingfabric[semantic].",
+)
+@click.option("--top-k", type=int, default=5, show_default=True, help="Only with --semantic: how many results to show.")
+def search(query: str, registry_dir: Path, registry_url: str | None, semantic: bool, top_k: int) -> None:
+    """Search the registry by capability id (dot-hierarchy prefix match by default, or --semantic for real embedding-based similarity), local by default or remote via --registry-url."""
+    if semantic:
+        all_contracts = RemoteRegistry(registry_url).list_all() if registry_url else registry.list_all(registry_dir)
+        try:
+            results = semantic_search_lib.semantic_search(query, all_contracts, top_k=top_k)
+        except ImportError as e:
+            err_console.print(f"[red]{escape(str(e))}[/red]")
+            raise SystemExit(1)
+        if not results:
+            location = registry_url or str(registry_dir)
+            console.print(f"no capability found in {escape(location)} (registry is empty)")
+            return
+        for contract, score in results:
+            console.print(f"[bold]similarity: {score:.3f}[/bold]")
+            console.print(render_profile(contract))
+        return
+
     matches = RemoteRegistry(registry_url).search(query) if registry_url else registry.search(query, registry_dir)
     if not matches:
         location = registry_url or str(registry_dir)

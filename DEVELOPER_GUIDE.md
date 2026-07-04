@@ -45,6 +45,7 @@ thinkingfabric/
 │   ├── execution_contract.py      # Execution Contract: schema/resolution/constraints + output-schema validation
 │   ├── swarm.py                   # Swarm Contract: multi-BehaviorSession pipeline + {{step.field}} output-to-input handoff
 │   ├── capability_graph.py        # real dependency resolution + cycle detection over the `dependencies` field
+│   ├── semantic_search.py         # real embedding-based (fastembed) similarity search — optional 'semantic' extra
 │   ├── registry_server.py         # Intelligence Fabric first slice: real HTTP registry server (stdlib http.server)
 │   ├── registry_remote.py         # RemoteRegistry — the RegistryBackend client half (stdlib urllib)
 │   ├── sandbox.py                 # wraps.resource_limits: real memory/CPU-time caps (POSIX ulimit / Windows Job Objects)
@@ -62,6 +63,7 @@ thinkingfabric/
 │   ├── test_sandbox.py            # real memory/CPU-time enforcement (kills an over-budget process for real)
 │   ├── test_swarm.py              # real two-agent pipeline with genuine output-to-input value handoff
 │   ├── test_capability_graph.py   # real dependency resolution/cycle detection + Planner rejection enforcement
+│   ├── test_semantic_search.py    # cosine-similarity/ranking unit tests + real embedding tests (marker: semantic)
 │   ├── test_a2a.py                # real A2A adapter tests (marker: a2a)
 │   └── fixtures/reverse_text_agent.py   # minimal real A2A agent (official a2a-sdk), test-only
 ```
@@ -105,6 +107,7 @@ The Planner and Runtime are what all three ultimately reach: a Capability Contra
 - `swarm validate` / `swarm inspect` / `swarm run` — Swarm Contract operations: a fixed multi-agent pipeline with real output-to-input handoff (see WHITEPAPER.md's "Swarm Contract" section)
 - `registry-server start` — run a real HTTP registry server (`--registry-dir`/`--host`/`--port`); `publish`/`search`/`plan`/`run` all accept `--registry-url` instead of `--registry-dir` to talk to one
 - `graph show <capability_id>` — render the real dependency tree (missing dependencies and cycles both flagged); the Planner now rejects any candidate whose declared `dependencies` don't resolve in the registry
+- `search --semantic "<natural language query>"` — real embedding-based similarity ranking instead of dot-hierarchy prefix matching; needs the `semantic` extra (`pip install thinkingfabric[semantic]`)
 
 ## Full command walkthrough
 
@@ -146,6 +149,16 @@ tf run time.convert --registry-url http://127.0.0.1:8420 --arg source_timezone=U
 tf publish EXAMPLES/github-search-code.capability.yaml --registry-dir ~/.thinkingfabric/registry   # research-agent.behavior.yaml needs both published
 tf swarm validate EXAMPLES/time-relay.swarm.yaml --registry-dir ~/.thinkingfabric/registry
 tf swarm run EXAMPLES/time-relay.swarm.yaml --registry-dir ~/.thinkingfabric/registry
+
+# tf graph show renders the real dependency tree; every EXAMPLES/ contract
+# declares dependencies: [], so this shows a leaf node — publish a contract
+# with a real `dependencies` entry to see a missing/resolved dependency flagged
+tf graph show time.convert --registry-dir ~/.thinkingfabric/registry
+
+# real semantic search (needs: pip install thinkingfabric[semantic]) — ranks
+# by genuine embedding similarity between your query and each capability's
+# purpose text, not keyword matching
+tf search "I need something to read source code from a repository" --semantic --registry-dir ~/.thinkingfabric/registry
 ```
 
 ## Development environment
