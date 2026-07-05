@@ -85,6 +85,25 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest -m semantic -v
 
+  test-llm:
+    runs-on: ubuntu-latest
+    # Real LLM-routing tests against OpenRouter — needs a real OPENROUTER_API_KEY
+    # repo secret. If it isn't configured, these tests skip cleanly (see
+    # tests/test_llm_planner.py's requires_key skipif) rather than failing, so
+    # this job is safe to run either way; continue-on-error since it also
+    # depends on an external provider's free-tier availability this repo
+    # doesn't control, same reasoning as test-network/test-a2a/test-semantic.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[dev]"
+      - run: pytest -m llm -v
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+
   build:
     runs-on: ubuntu-latest
     steps:

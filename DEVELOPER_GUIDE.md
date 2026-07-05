@@ -49,7 +49,8 @@ thinkingfabric/
 │   ├── registry_server.py         # Intelligence Fabric first slice: real HTTP registry server (stdlib http.server)
 │   ├── registry_remote.py         # RemoteRegistry — the RegistryBackend client half (stdlib urllib)
 │   ├── sandbox.py                 # wraps.resource_limits: real memory/CPU-time caps (POSIX ulimit / Windows Job Objects)
-│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/benchmark/keygen/sign/verify/behavior/execution/swarm/registry-server)
+│   ├── llm_planner.py             # NL-to-plan routing: real OpenRouter LLM call, verified against registry + inputs schema before executing
+│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/ask/benchmark/keygen/sign/verify/behavior/execution/swarm/graph/registry-server)
 │   ├── _yaml.py                   # fast + verified-safe YAML loading
 │   └── schemas/{capability,behavior,execution,swarm}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
 ├── tests/                         # pytest, zero mocked MCP/A2A calls
@@ -92,7 +93,7 @@ None of the four care whether the Registry they're resolving capabilities agains
 
 Swarm Contract is orthogonal to the other three rather than another rung below them: `SwarmSession` constructs one `BehaviorSession` per declared agent and runs a fixed, declared pipeline of steps across them, resolving `{{step_name.field.path}}` placeholders in later steps' arguments against earlier steps' real `ExecutionResult.output`. Each agent's own Behavior Contract enforcement (budget, permissions, risk parity, HITL) is untouched underneath — Swarm Contract adds sequencing and data flow, it doesn't bypass anything.
 
-The Planner and Runtime are what all three ultimately reach: a Capability Contract tells them what's possible, a Behavior Contract (via `BehaviorSession`) restricts what's allowed for a given agent across many calls, and an Execution Contract (`run_execution_contract()`) pins down and then checks the specific parameters and outcome of exactly one call — resolved by an exact `registry.get()` lookup rather than the Planner's ranked search, since it names one concrete capability rather than asking the system to choose among candidates.
+The Planner and Runtime are what the other three ultimately reach: a Capability Contract tells them what's possible, a Behavior Contract (via `BehaviorSession`) restricts what's allowed for a given agent across many calls, and an Execution Contract (`run_execution_contract()`) pins down and then checks the specific parameters and outcome of exactly one call — resolved by an exact `registry.get()` lookup rather than the Planner's ranked search, since it names one concrete capability rather than asking the system to choose among candidates. Swarm Contract reaches them only indirectly, one `BehaviorSession` at a time per pipeline step, as described above.
 
 ## CLI command reference
 
@@ -108,6 +109,7 @@ The Planner and Runtime are what all three ultimately reach: a Capability Contra
 - `registry-server start` — run a real HTTP registry server (`--registry-dir`/`--host`/`--port`); `publish`/`search`/`plan`/`run` all accept `--registry-url` instead of `--registry-dir` to talk to one
 - `graph show <capability_id>` — render the real dependency tree (missing dependencies and cycles both flagged); the Planner now rejects any candidate whose declared `dependencies` don't resolve in the registry
 - `search --semantic "<natural language query>"` — real embedding-based similarity ranking instead of dot-hierarchy prefix matching; needs the `semantic` extra (`pip install thinkingfabric[semantic]`)
+- `ask "<natural language query>"` — real LLM call (OpenRouter) translates free text into a `capability_id` + `arguments`, verified against the registry and that capability's own `inputs` schema before it's ever handed to `planner.plan()`; needs `OPENROUTER_API_KEY` in the environment, no extra dependency (`--model` to override the free-tier default, `--dry-run` to see the translation without executing)
 
 ## Full command walkthrough
 
@@ -159,6 +161,13 @@ tf graph show time.convert --registry-dir ~/.thinkingfabric/registry
 # by genuine embedding similarity between your query and each capability's
 # purpose text, not keyword matching
 tf search "I need something to read source code from a repository" --semantic --registry-dir ~/.thinkingfabric/registry
+
+# tf ask: a real LLM call (needs OPENROUTER_API_KEY) translates free text into
+# a capability_id + arguments, verified against the registry and the target
+# capability's own inputs schema before it's ever executed — a hallucinated
+# capability or a bad argument is caught here, not run
+export OPENROUTER_API_KEY=sk-or-...
+tf ask "convert 9am UTC to Kolkata time" --registry-dir ~/.thinkingfabric/registry
 ```
 
 ## Development environment

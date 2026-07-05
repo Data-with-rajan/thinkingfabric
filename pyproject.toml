@@ -67,11 +67,13 @@ testpaths = ["tests"]
 # include security hardening (spawns real subprocesses, ~10-20s): pytest -m security
 # include real A2A adapter tests (needs a2a-sdk/uvicorn, slow subprocess startup): pytest -m a2a
 # include real semantic search tests (needs the 'semantic' extra, downloads a small model on first run): pytest -m semantic
-addopts = "-m 'not network and not stress and not security and not a2a and not semantic'"
+# include real LLM-routing tests (needs a real OPENROUTER_API_KEY env var): pytest -m llm
+addopts = "-m 'not network and not stress and not security and not a2a and not semantic and not llm'"
 markers = [
     "network: test requires real outbound internet access",
     "stress: heavier scale/concurrency/adversarial-input test, run explicitly",
     "security: security hardening regression test, run explicitly",
     "a2a: real A2A adapter test against a local fixture agent, run explicitly (needs a2a-sdk/uvicorn)",
     "semantic: real embedding-based search test, run explicitly (needs the 'semantic' extra, downloads a small model on first run)",
+    "llm: real LLM-routing test against OpenRouter, run explicitly (needs a real OPENROUTER_API_KEY env var; uses free-tier models, no extra dependency)",
 ]

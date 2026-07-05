@@ -19,9 +19,10 @@ pytest -m security      # security hardening regression tests (spawns real subpr
 pytest -m network       # tests needing real outbound internet (mcp-server-fetch, github-mcp-server via npx)
 pytest -m a2a           # real A2A adapter tests (needs a2a-sdk/uvicorn, starts a real local test agent)
 pytest -m semantic      # real embedding-based search tests (needs the 'semantic' extra, downloads a small model on first run)
+pytest -m llm           # real LLM-routing tests against OpenRouter (needs a real OPENROUTER_API_KEY env var, no extra dependency)
 ```
 
-The default `pytest` run excludes `network`/`stress`/`security`/`a2a`/`semantic` (see `pyproject.toml`'s `addopts`) so a quick local run stays fast; all six together are what CI actually runs. Zero mocked MCP/A2A calls anywhere in the suite — every test that touches a protocol adapter talks to a real server or a real minimal test agent.
+The default `pytest` run excludes `network`/`stress`/`security`/`a2a`/`semantic`/`llm` (see `pyproject.toml`'s `addopts`) so a quick local run stays fast; all together are what CI actually runs. Zero mocked MCP/A2A calls anywhere in the suite — every test that touches a protocol adapter talks to a real server or a real minimal test agent (the `llm` tests are the one place a Protocol test double is used, and only to test `translate_query()`'s own validation logic against outputs a real model can't be made to reliably produce on demand — see `tests/test_llm_planner.py::_FakeProvider`'s docstring).
 
 ## Linting and static analysis
 
@@ -49,6 +50,7 @@ CI additionally installs the actual built wheel (not `pip install -e .`) into a 
 - **`test-network`** — the real-server tests (`mcp-server-fetch`, `github-mcp-server` via `npx`), non-blocking since they depend on external services this repo doesn't control.
 - **`test-a2a`** — the real A2A adapter tests against `tests/fixtures/reverse_text_agent.py`; non-blocking until proven stable across more runs (real subprocess startup timing varied 3–28s locally under heavy session load).
 - **`test-semantic`** — the real embedding-based search tests (downloads a real ~65MB model from Hugging Face on first use); non-blocking until proven stable against CI's network conditions, same caution as `test-network`/`test-a2a`.
+- **`test-llm`** — the real LLM-routing tests against OpenRouter, using an `OPENROUTER_API_KEY` repo secret; non-blocking, and skips cleanly (not a failure) if that secret isn't configured on a given fork/repo, same reasoning as the other optional-credential jobs.
 - **`build`** — builds and installs the real wheel, smoke-tests the CLI against it.
 
 After the first push, the full 9-way matrix passed on the first attempt — notable because every line of code had, until then, only ever run on one Windows machine. The one thing that did fail on that first run was a test asserting the literal wording of `https://example.com`'s page content, which had drifted slightly from what local testing saw; loosened to check structure instead of exact copy, verified, green on the second run.

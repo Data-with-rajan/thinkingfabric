@@ -1,3 +1,6 @@
+import os
+
+import pytest
 from click.testing import CliRunner
 
 from thinkingfabric.cli import main
@@ -400,3 +403,35 @@ def test_benchmark_reports_measured_vs_declared(populated_registry):
     assert result.exit_code == 0
     assert "measured" in result.output
     assert "declared" in result.output
+
+
+def test_ask_fails_cleanly_without_api_key(populated_registry):
+    result = _run(["ask", "convert 9am UTC to Kolkata time", "--registry-dir", str(populated_registry)], env={"OPENROUTER_API_KEY": ""})
+    assert result.exit_code == 1
+    assert "OPENROUTER_API_KEY" in result.output
+
+
+@pytest.mark.llm
+@pytest.mark.skipif("OPENROUTER_API_KEY" not in os.environ, reason="needs a real OPENROUTER_API_KEY")
+def test_ask_translates_and_executes_a_real_conversion(populated_registry):
+    result = _run([
+        "ask", "convert 9am UTC to Kolkata time",
+        "--model", "openai/gpt-oss-20b:free",
+        "--registry-dir", str(populated_registry),
+    ])
+    assert result.exit_code == 0
+    assert "time.convert" in result.output
+    assert "Kolkata" in result.output
+
+
+@pytest.mark.llm
+@pytest.mark.skipif("OPENROUTER_API_KEY" not in os.environ, reason="needs a real OPENROUTER_API_KEY")
+def test_ask_dry_run_does_not_execute(populated_registry):
+    result = _run([
+        "ask", "convert 9am UTC to Kolkata time",
+        "--model", "openai/gpt-oss-20b:free",
+        "--registry-dir", str(populated_registry),
+        "--dry-run",
+    ])
+    assert result.exit_code == 0
+    assert "not executing" in result.output

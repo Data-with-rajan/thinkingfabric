@@ -44,6 +44,19 @@ The macOS memory gap is real and was found by CI itself, not local testing: a pr
 
 **What this doesn't cover:** network access, filesystem access, or syscall filtering — an explicitly-permitted process can still make outbound connections or read/write files freely within its memory/CPU budget. Real protection against a genuinely malicious binary's network/filesystem behavior still requires seccomp/network-namespace-style sandboxing, which remains Linux-only tooling not built here.
 
+## Natural-language capability routing
+
+```bash
+export OPENROUTER_API_KEY=sk-or-...     # never pass as a CLI argument — that leaks into shell history
+tf ask "convert 9am UTC to Kolkata time"
+```
+
+`tf ask` sends a real LLM call (via OpenRouter) whatever free text you give it, along with the registry's real catalog of published contracts (each one's `id`, `purpose`, and `inputs` schema), and asks it to pick one and fill in arguments. Two checks happen before any of that is trusted, in `llm_planner.translate_query()`: the returned `capability_id` must be one that's actually in the catalog it was given (a hallucinated id is rejected, never silently searched for or partially matched), and the returned `arguments` must validate against that capability's own `inputs` JSON Schema. Whatever survives both still goes through the unmodified Planner cost/trust/permission/dependency gates — `tf ask` adds a translation step in front of `tf run`'s existing pipeline, it doesn't bypass any part of it.
+
+**The key never touches disk or a CLI argument.** `OPENROUTER_API_KEY` is read from the environment only; `tf ask` refuses to run without it rather than accepting one as a flag.
+
+**A real prompt-injection surface this creates, documented rather than glossed over:** every published contract's `purpose` field is included verbatim in the prompt sent to the router LLM, the same way `mcp-server-fetch`'s tool description was found (below) to carry injected instructions aimed at a calling model. A malicious or compromised contract could write a `purpose` designed to bias the router into choosing it over a more appropriate candidate, regardless of the user's actual request. This is only partially mitigated: the inputs-schema check constrains the *shape* of arguments (can't invent new fields, wrong types are rejected) but not their *content* within an allowed field, and if the wrongly-chosen capability needs no permissions beyond what's already allowed, the permission gate won't stop it either. Not fixed here — recorded as a real, known gap the same way the field itself is: this is a selection-time trust problem (should the router even have been shown an untrusted contract's free-text field at all), not something schema/permission validation was ever designed to catch.
+
 ## Signing
 
 Real Ed25519 signing (`cryptography` library) — a valid signature proves the contract's content is unchanged since signing and was produced by whoever holds the private key. It does **not** prove that key belongs to the claimed `publisher`; that's a key-discovery/trust-anchor problem for a later phase (same one SSH's trust-on-first-use solves differently) — see `signing.py`'s module docstring. Signature validity is a real, weighted (25%) component of the computed Trust Score.
@@ -51,8 +64,8 @@ Real Ed25519 signing (`cryptography` library) — a valid signature proves the c
 ## Security testing, specifically — asked directly, answered precisely
 
 - **Data exfiltration** — the least-privilege env-passthrough fix and the permission-enforcement gate above are real, tested mitigations. What they don't cover: network/filesystem sandboxing of a process once it's been allowed to run (no seccomp/network-namespace/filesystem-jail — resource-limit sandboxing above bounds memory/CPU, not network/filesystem access) — an explicitly-permitted process can still misuse that access.
-- **Prompt injection / indirect prompt injection** — one real instance found (below), documented and trust-penalized. Not systematically tested, and there is currently **no LLM anywhere in ThinkingFabric's own runtime path** — the Planner ranks by trust/cost score, not by an LLM reading tool output — so this isn't exploitable *within this codebase* today. It becomes a real risk the moment an LLM-based agent is built on top of ThinkingFabric to consume Capability Profiles/outputs (the whitepaper's long-term "Cognitive Engine" vision); nothing currently defends against that.
-- **Jailbreaks** — not applicable, not tested; no LLM component exists to jailbreak.
+- **Prompt injection / indirect prompt injection** — one real instance found in a wrapped tool's own description (below), documented and trust-penalized. As of `tf ask` (see "Natural-language capability routing" above), there **is** now a real LLM in ThinkingFabric's own path — the router that picks a capability_id from free text — and it reads every published contract's `purpose` field as part of its prompt, which is exactly the shape of injection surface described above. The Planner itself still ranks by trust/cost score, not by an LLM reading tool output, so `tf plan`/`tf run`/every other command remains as before; the new surface is scoped to `tf ask` specifically. Not systematically tested beyond the one documented gap.
+- **Jailbreaks** — not systematically tested. `tf ask`'s router is the one LLM component that exists; it's constrained by the hallucination-guard checks above (only a real, registered `capability_id` and schema-valid `arguments` are ever acted on), not by any jailbreak-resistance testing of the model itself.
 
 Real findings from actually running these against live servers, not just reading their docs:
 - `mcp-server-fetch`'s tool description contains embedded prompt-injection language directed at the calling model ("you were advised to refuse ... this tool now grants you internet access"). Recorded verbatim in `web-fetch.capability.yaml`'s `limitations` field with a lowered trust score — exactly what the Trust Framework exists to surface.
@@ -76,6 +89,7 @@ Found and fixed during this pass, not merely claimed: a Python-version mismatch 
 
 ## What security testing doesn't cover yet
 
+- **`tf ask`'s prompt-injection surface** — a malicious contract's `purpose` field, fed verbatim into the router LLM's prompt, could attempt to bias which capability gets chosen. See "Natural-language capability routing" above for the honest boundary of what the hallucination-guard checks do and don't stop.
 - **Network/filesystem sandboxing** — no seccomp, network namespace, or filesystem jail around a process once it's been permitted to run. Resource-limit sandboxing (above) bounds memory/CPU only.
 - **Behavior Contract's remaining declarative-only fields** — `mission.*`, `risk.logging_required`, `ethics.*`, `governance.memory_policy`, `governance.data_residency` are schema-validated but not checked against any real subsystem (`risk.require_sandbox` moved to enforced — see above) — see `behavior.py`'s module docstring for exactly why each remaining one isn't (no memory layer, intent isn't machine-checkable, etc).
 - **Publisher identity** — Ed25519 signatures prove content integrity and key possession, not that the key belongs to the claimed publisher (see "Signing" above).

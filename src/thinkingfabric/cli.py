@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import statistics
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ from thinkingfabric import behavior as behavior_lib
 from thinkingfabric import capability_graph
 from thinkingfabric import execution_contract as execution_contract_lib
 from thinkingfabric import history, planner, registry, runtime, signing
+from thinkingfabric import llm_planner
 from thinkingfabric import semantic_search as semantic_search_lib
 from thinkingfabric import swarm as swarm_lib
 from thinkingfabric.contract import load_and_validate, load_contract_file
@@ -303,6 +305,85 @@ def run(
     arguments = _parse_kv_args(arg_pairs)
     console.print(f"executing {escape(trace.chosen['id'])}@{escape(trace.chosen['version'])} with arguments {escape(str(arguments))} ...")
     result = runtime.execute(trace.chosen, arguments)
+    history.record_execution(
+        trace.chosen["id"], trace.chosen["version"], success=not result.is_error, latency_ms=result.latency_ms, registry_dir=registry_dir
+    )
+    console.print(f"[bold green]result[/bold green] ({result.latency_ms:.0f}ms): {escape(str(result.output))}")
+
+
+@main.command()
+@click.argument("query")
+@click.option("--model", default=llm_planner.DEFAULT_MODEL, show_default=True, help="OpenRouter model id — defaults to a free-tier model so this doesn't spend money unless you opt into a paid one.")
+@click.option("--max-cost", type=float, default=None)
+@click.option("--min-trust", type=float, default=None)
+@click.option(
+    "--allow-permission",
+    "allowed_permissions",
+    multiple=True,
+    help="Permission the chosen capability is allowed to declare (repeatable). Omit entirely to "
+    "only run capabilities that declare no permissions at all — secure by default.",
+)
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--registry-url", default=None, help="Route against a remote tf registry-server instead of a local directory.")
+@click.option("--dry-run", is_flag=True, help="Show what the model chose without actually executing it.")
+def ask(
+    query: str,
+    model: str,
+    max_cost: float | None,
+    min_trust: float | None,
+    allowed_permissions: tuple[str, ...],
+    registry_dir: Path,
+    registry_url: str | None,
+    dry_run: bool,
+) -> None:
+    """Translate a natural-language QUERY into a capability_id + arguments via an LLM
+    (OpenRouter), then plan and execute it exactly like `tf run` — a hallucinated
+    capability or argument is caught by schema/registry checks before anything runs,
+    never executed on faith."""
+    api_key = os.environ.get("OPENROUTER_API_KEY")
+    if not api_key:
+        err_console.print("[bold red]OPENROUTER_API_KEY is not set[/bold red] — export it in your shell first (never pass it as a CLI argument, that leaks into shell history).")
+        raise SystemExit(1)
+
+    backend = RemoteRegistry(registry_url) if registry_url else None
+    contracts = backend.list_all() if backend else registry.list_all(registry_dir)
+    if not contracts:
+        err_console.print(f"[bold red]no published capabilities[/bold red] at {escape(registry_url or str(registry_dir))}")
+        raise SystemExit(1)
+
+    provider = llm_planner.OpenRouterProvider(api_key, model=model)
+    try:
+        llm_plan = llm_planner.translate_query(query, contracts, provider)
+    except llm_planner.LlmRoutingError as e:
+        err_console.print(f"[bold red]LLM routing failed[/bold red]: {escape(str(e))}")
+        raise SystemExit(1) from e
+
+    if llm_plan.capability_id is None:
+        console.print(f"[yellow]model found no matching capability for[/yellow] {escape(query)!r}")
+        raise SystemExit(1)
+
+    console.print(f"model chose [bold]{escape(llm_plan.capability_id)}[/bold] with arguments {escape(str(llm_plan.arguments))}")
+
+    trace = planner.plan(
+        llm_plan.capability_id,
+        registry_dir,
+        max_cost=max_cost,
+        min_trust=min_trust,
+        allowed_permissions=frozenset(allowed_permissions),
+        allowed_capability_ids=frozenset({llm_plan.capability_id}),
+        registry_backend=backend,
+    )
+    if not trace.chosen:
+        _print_candidates(trace)
+        console.print(f"[bold red]{escape(trace.reason)}[/bold red]")
+        raise SystemExit(1)
+    console.print(f"[bold]{escape(trace.reason)}[/bold]")
+
+    if dry_run:
+        console.print("[yellow]--dry-run[/yellow]: not executing.")
+        return
+
+    result = runtime.execute(trace.chosen, llm_plan.arguments)
     history.record_execution(
         trace.chosen["id"], trace.chosen["version"], success=not result.is_error, latency_ms=result.latency_ms, registry_dir=registry_dir
     )

@@ -228,6 +228,8 @@ Converts user intent into execution plans.
 
 Responsibilities: intent understanding, capability selection, planning, optimization.
 
+Intent understanding has a real, honest implementation today, not just a conceptual placeholder: `llm_planner.py` + `tf ask "<free text>"` sends a natural-language request to a real LLM (via OpenRouter) and gets back a proposed `capability_id` + `arguments`, but that proposal is never trusted on faith — a `capability_id` the model invents that doesn't exist in the registry is rejected before the Planner is ever called, and `arguments` that fail the target capability's own `inputs` JSON Schema are rejected too. What survives both checks then goes through the same `planner.plan()` cost/trust/permission/dependency gates as `tf run` — the LLM only decides *what* to try, it never bypasses what the system will actually allow.
+
 ### Execution Engine
 
 Orchestrates: scheduling, dependencies, parallelism, recovery, checkpointing.
