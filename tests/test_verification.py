@@ -1,5 +1,8 @@
-from thinkingfabric.signing import generate_keypair
-from thinkingfabric.verification import SignedLogVerification
+import base64
+import json
+
+from thinkingfabric.signing import generate_keypair, public_key_from_b64
+from thinkingfabric.verification import Receipt, SignedLogVerification
 
 
 def test_record_creates_a_verifiable_first_receipt(registry_dir):
@@ -99,3 +102,40 @@ def test_receipt_never_embeds_raw_arguments_or_output(registry_dir):
     serialized = str(receipt.to_dict())
     assert "sensitive-value-xyz" not in serialized
     assert "also-sensitive" not in serialized
+
+
+def test_chain_link_catches_a_re_signed_forgery_a_plain_signed_log_would_miss(registry_dir):
+    """The test that actually proves this is a tamper-evident CHAIN, not
+    just a signed log: an attacker who genuinely holds the private key
+    (compromised key, or a malicious insider — not someone without it, which
+    every other tamper test here covers) edits an OLD receipt's content and
+    correctly RE-SIGNS it. That forged receipt's own signature verifies
+    perfectly in isolation — a plain per-entry-signed log has no way to
+    catch this at all. The chain link must catch it anyway, because the
+    *next* receipt was recorded before the tampering happened and still
+    embeds the original (now-stale) prev_receipt_hash."""
+    private_key, _ = generate_keypair()
+    backend = SignedLogVerification(registry_dir)
+    backend.record("time.convert", "1.0.0", {"time": "09:00"}, {"ok": True}, 10.0, private_key)
+    backend.record("time.convert", "1.0.0", {"time": "10:00"}, {"ok": True}, 11.0, private_key)
+    backend.record("time.convert", "1.0.0", {"time": "11:00"}, {"ok": True}, 12.0, private_key)
+
+    log_path = registry_dir / "_receipts.jsonl"
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    tampered = json.loads(lines[0])
+    tampered["output_hash"] = "deadbeef" * 8  # attacker hides what really happened
+    forged = Receipt.from_dict(tampered)
+    forged.signature_b64 = ""
+    forged.signature_b64 = base64.b64encode(private_key.sign(forged.canonical_bytes())).decode("ascii")
+    lines[0] = json.dumps(forged.to_dict())
+    log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # Prove the forged receipt's OWN signature verifies fine in isolation —
+    # this is exactly what a plain signed log (no chaining) would check, and
+    # exactly why it would miss this attack entirely.
+    public_key = public_key_from_b64(forged.public_key_b64)
+    public_key.verify(base64.b64decode(forged.signature_b64), forged.canonical_bytes())  # raises if invalid
+
+    result = backend.verify_chain("time.convert", "1.0.0")
+    assert result.valid is False
+    assert "breaks the chain" in result.reason

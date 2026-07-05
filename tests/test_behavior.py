@@ -308,3 +308,117 @@ def test_behavior_session_enforces_delegation_for_real(research_agent_delegate_b
 
     denied_trace = session.plan("github.search.code")
     assert denied_trace.chosen is None  # not in this delegate's own (narrower) allow-list
+
+
+def _write_behavior_yaml(path: Path, contract: dict) -> None:
+    path.write_text(yaml.safe_dump(contract))
+
+
+def test_delegate_that_widens_shipped_example_permissions_is_rejected(tmp_path, populated_registry):
+    """Real stress test on the actual shipped example, not a synthetic
+    fixture: research-agent.behavior.yaml (the delegator) declares
+    execution.allowed_permissions: [internet, github]. A delegate that adds
+    'aws' — a permission the delegator never declared — must be rejected,
+    proving subset enforcement is real and not just the field's presence."""
+    parent = yaml.safe_load((REPO_ROOT / "EXAMPLES" / "research-agent.behavior.yaml").read_text())
+    _write_behavior_yaml(tmp_path / "research-agent.behavior.yaml", parent)
+
+    child = yaml.safe_load((REPO_ROOT / "EXAMPLES" / "research-agent-delegate.behavior.yaml").read_text())
+    child["execution"]["allowed_permissions"] = ["aws"]
+    child_path = tmp_path / "widened.behavior.yaml"
+    _write_behavior_yaml(child_path, child)
+
+    with pytest.raises(behavior.BehaviorContractError) as exc_info:
+        behavior.load_and_validate(child_path, populated_registry)
+    assert "delegation violation" in exc_info.value.errors[0]
+    assert "aws" in exc_info.value.errors[0]
+
+
+def test_three_hop_delegation_is_genuinely_transitive_not_just_immediate_parent(tmp_path, populated_registry):
+    """The real test that a two-hop chain can't fake: A is the grandparent
+    (time.convert only, no permissions). B delegates from A but is ITSELF
+    invalid — it widens to github.search.code/internet/github, which A never
+    allowed. C delegates from B, and C's own declared set genuinely IS a
+    subset of B's declared set (time.convert only, no permissions) — if the
+    implementation only compared C against its immediate parent B (never
+    re-validating B against A), this would incorrectly pass. It must instead
+    fail, surfacing B's own violation against A, because validating C
+    recursively re-validates the parent it delegates from."""
+    A = {
+        "contract_id": "agent.a.v1",
+        "version": "1.0.0",
+        "tools": {"allowed_capabilities": ["time.convert"]},
+        "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": []},
+        "risk": {"risk_level": "low"},
+        "governance": {"hitl_required": False},
+    }
+    _write_behavior_yaml(tmp_path / "A.behavior.yaml", A)
+
+    B = {
+        "contract_id": "agent.b.v1",
+        "version": "1.0.0",
+        "delegation": {"delegated_from": "A.behavior.yaml"},
+        "tools": {"allowed_capabilities": ["time.convert", "github.search.code"]},
+        "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": ["internet", "github"]},
+        "risk": {"risk_level": "medium"},
+        "governance": {"hitl_required": False},
+    }
+    _write_behavior_yaml(tmp_path / "B.behavior.yaml", B)
+
+    C = {
+        "contract_id": "agent.c.v1",
+        "version": "1.0.0",
+        "delegation": {"delegated_from": "B.behavior.yaml"},
+        "tools": {"allowed_capabilities": ["time.convert"]},
+        "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": []},
+        "risk": {"risk_level": "low"},
+        "governance": {"hitl_required": False},
+    }
+    c_path = tmp_path / "C.behavior.yaml"
+    _write_behavior_yaml(c_path, C)
+
+    with pytest.raises(behavior.BehaviorContractError) as exc_info:
+        behavior.load_and_validate(c_path, populated_registry)
+    assert "agent.b.v1" in exc_info.value.errors[0]
+    assert "agent.a.v1" in exc_info.value.errors[0]
+
+
+def test_three_hop_delegation_with_genuine_subsets_at_every_hop_passes(tmp_path, populated_registry):
+    """Companion to the test above: a real 3-hop chain where every hop
+    genuinely narrows must still validate successfully — proving the
+    recursive check doesn't just reject everything multi-hop."""
+    A = {
+        "contract_id": "agent.a.v1",
+        "version": "1.0.0",
+        "tools": {"allowed_capabilities": ["time.convert"]},
+        "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": []},
+        "risk": {"risk_level": "low"},
+        "governance": {"hitl_required": False},
+    }
+    _write_behavior_yaml(tmp_path / "A.behavior.yaml", A)
+
+    B = {
+        "contract_id": "agent.b.v1",
+        "version": "1.0.0",
+        "delegation": {"delegated_from": "A.behavior.yaml"},
+        "tools": {"allowed_capabilities": ["time.convert"]},
+        "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": []},
+        "risk": {"risk_level": "low"},
+        "governance": {"hitl_required": False},
+    }
+    _write_behavior_yaml(tmp_path / "B.behavior.yaml", B)
+
+    C = {
+        "contract_id": "agent.c.v1",
+        "version": "1.0.0",
+        "delegation": {"delegated_from": "B.behavior.yaml"},
+        "tools": {"allowed_capabilities": ["time.convert"]},
+        "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": []},
+        "risk": {"risk_level": "low"},
+        "governance": {"hitl_required": False},
+    }
+    c_path = tmp_path / "C.behavior.yaml"
+    _write_behavior_yaml(c_path, C)
+
+    contract = behavior.load_and_validate(c_path, populated_registry)  # should not raise
+    assert contract["contract_id"] == "agent.c.v1"
