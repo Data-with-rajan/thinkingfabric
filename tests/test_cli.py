@@ -412,7 +412,7 @@ def test_ask_fails_cleanly_without_api_key(populated_registry):
 
 
 @pytest.mark.llm
-@pytest.mark.skipif("OPENROUTER_API_KEY" not in os.environ, reason="needs a real OPENROUTER_API_KEY")
+@pytest.mark.skipif(not os.environ.get("OPENROUTER_API_KEY"), reason="needs a real, non-empty OPENROUTER_API_KEY")
 def test_ask_translates_and_executes_a_real_conversion(populated_registry):
     result = _run([
         "ask", "convert 9am UTC to Kolkata time",
@@ -425,7 +425,7 @@ def test_ask_translates_and_executes_a_real_conversion(populated_registry):
 
 
 @pytest.mark.llm
-@pytest.mark.skipif("OPENROUTER_API_KEY" not in os.environ, reason="needs a real OPENROUTER_API_KEY")
+@pytest.mark.skipif(not os.environ.get("OPENROUTER_API_KEY"), reason="needs a real, non-empty OPENROUTER_API_KEY")
 def test_ask_dry_run_does_not_execute(populated_registry):
     result = _run([
         "ask", "convert 9am UTC to Kolkata time",
