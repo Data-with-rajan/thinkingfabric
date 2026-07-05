@@ -228,3 +228,83 @@ def test_behavior_session_rejects_contract_that_fails_risk_parity(populated_regi
     }
     with pytest.raises(behavior.BehaviorContractError):
         behavior.BehaviorSession(bad_contract, registry_dir=populated_registry)
+
+
+def test_check_delegation_passes_for_a_genuine_subset(populated_registry):
+    parent = {"contract_id": "parent.v1", "execution": {"allowed_permissions": ["internet", "github"]}}
+    child = {"contract_id": "child.v1", "execution": {"allowed_permissions": ["internet"]}}
+    parent_resolved = behavior.resolve_allowed_capabilities({"tools": {"allowed_capabilities": ["github.search.code", "time.convert"]}}, populated_registry)
+    child_resolved = behavior.resolve_allowed_capabilities({"tools": {"allowed_capabilities": ["time.convert"]}}, populated_registry)
+    behavior.check_delegation(child, child_resolved, parent, parent_resolved)  # should not raise
+
+
+def test_check_delegation_rejects_a_wider_capability_set(populated_registry):
+    parent = {"contract_id": "parent.v1", "execution": {"allowed_permissions": []}}
+    child = {"contract_id": "child.v1", "execution": {"allowed_permissions": []}}
+    parent_resolved = behavior.resolve_allowed_capabilities({"tools": {"allowed_capabilities": ["time.convert"]}}, populated_registry)
+    child_resolved = behavior.resolve_allowed_capabilities({"tools": {"allowed_capabilities": ["time.convert", "github.search.code"]}}, populated_registry)
+    with pytest.raises(behavior.BehaviorContractError) as exc_info:
+        behavior.check_delegation(child, child_resolved, parent, parent_resolved)
+    assert "delegation violation" in exc_info.value.errors[0]
+    assert "github.search.code" in exc_info.value.errors[0]
+
+
+def test_check_delegation_rejects_a_wider_permission_set(populated_registry):
+    parent = {"contract_id": "parent.v1", "execution": {"allowed_permissions": []}}
+    child = {"contract_id": "child.v1", "execution": {"allowed_permissions": ["internet"]}}
+    resolved = behavior.resolve_allowed_capabilities({"tools": {"allowed_capabilities": ["time.convert"]}}, populated_registry)
+    with pytest.raises(behavior.BehaviorContractError) as exc_info:
+        behavior.check_delegation(child, resolved, parent, resolved)
+    assert "delegation violation" in exc_info.value.errors[0]
+    assert "internet" in exc_info.value.errors[0]
+
+
+def test_load_and_validate_resolves_delegation_chain_from_a_real_file(research_agent_delegate_behavior_path, populated_registry):
+    contract = behavior.load_and_validate(research_agent_delegate_behavior_path, populated_registry)
+    assert contract["delegation"]["delegated_from"] == "research-agent.behavior.yaml"
+
+
+def test_load_and_validate_rejects_delegate_with_wider_permissions(tmp_path, populated_registry):
+    parent_path = tmp_path / "parent.behavior.yaml"
+    parent_path.write_text(
+        yaml.safe_dump(
+            {
+                "contract_id": "parent.v1",
+                "version": "1.0.0",
+                "tools": {"allowed_capabilities": ["time.convert"]},
+                "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": []},
+                "risk": {"risk_level": "low"},
+                "governance": {"hitl_required": False},
+            }
+        )
+    )
+    child_path = tmp_path / "child.behavior.yaml"
+    child_path.write_text(
+        yaml.safe_dump(
+            {
+                "contract_id": "child.v1",
+                "version": "1.0.0",
+                "delegation": {"delegated_from": "parent.behavior.yaml"},
+                "tools": {"allowed_capabilities": ["github.search.code"]},
+                "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": ["internet", "github"]},
+                "risk": {"risk_level": "medium"},
+                "governance": {"hitl_required": False},
+            }
+        )
+    )
+    with pytest.raises(behavior.BehaviorContractError) as exc_info:
+        behavior.load_and_validate(child_path, populated_registry)
+    assert "delegation violation" in exc_info.value.errors[0]
+
+
+def test_behavior_session_enforces_delegation_for_real(research_agent_delegate_behavior_path, populated_registry):
+    """End-to-end: constructing a BehaviorSession from the delegate example
+    succeeds (a genuine narrowing), and the session can only ever plan
+    within its own narrowed allow-list — not the parent's wider one."""
+    contract = yaml.safe_load(research_agent_delegate_behavior_path.read_text())
+    session = behavior.BehaviorSession(contract, registry_dir=populated_registry, base_dir=research_agent_delegate_behavior_path.parent)
+    trace = session.plan("time.convert")
+    assert trace.chosen is not None
+
+    denied_trace = session.plan("github.search.code")
+    assert denied_trace.chosen is None  # not in this delegate's own (narrower) allow-list

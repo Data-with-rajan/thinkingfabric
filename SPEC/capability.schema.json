@@ -101,6 +101,19 @@
       "items": { "type": "string" },
       "description": "Other capability ids this asset depends on"
     },
+    "model_dependency": {
+      "type": "object",
+      "description": "AI-BOM provenance (see `tf bom show`): declare this only if executing this capability ultimately calls an AI model, not just a deterministic tool — self-declared and unverified, same honesty caveat as the trust block.",
+      "properties": {
+        "name": { "type": "string" },
+        "provider": { "type": "string" },
+        "version": { "type": "string" }
+      }
+    },
+    "training_data_ref": {
+      "type": "string",
+      "description": "AI-BOM provenance (see `tf bom show`): a reference (URL, dataset id, or free text) to the training data behind any model this capability depends on, if known — self-declared and unverified."
+    },
     "quality": {
       "type": "object",
       "properties": {

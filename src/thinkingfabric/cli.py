@@ -18,9 +18,11 @@ from thinkingfabric import behavior as behavior_lib
 from thinkingfabric import capability_graph
 from thinkingfabric import execution_contract as execution_contract_lib
 from thinkingfabric import history, planner, registry, runtime, signing
+from thinkingfabric import bom as bom_lib
 from thinkingfabric import llm_planner
 from thinkingfabric import semantic_search as semantic_search_lib
 from thinkingfabric import swarm as swarm_lib
+from thinkingfabric import verification
 from thinkingfabric.contract import load_and_validate, load_contract_file
 from thinkingfabric.profile import render as render_profile
 from thinkingfabric.registry_remote import RemoteRegistry
@@ -282,6 +284,13 @@ def plan(
 )
 @click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
 @click.option("--registry-url", default=None, help="Plan/run against a remote tf registry-server instead of a local directory.")
+@click.option(
+    "--sign-receipt",
+    "sign_receipt_key",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="Private key .pem — after executing, record a signed Tool Receipt (see `tf receipts`) attesting this call's inputs/output/latency, chained to any earlier receipts for this capability@version.",
+)
 def run(
     query: str,
     arg_pairs: tuple[str, ...],
@@ -290,6 +299,7 @@ def run(
     allowed_permissions: tuple[str, ...],
     registry_dir: Path,
     registry_url: str | None,
+    sign_receipt_key: Path | None,
 ) -> None:
     """Plan QUERY, then actually execute the chosen capability via its wrapped MCP server."""
     backend = RemoteRegistry(registry_url) if registry_url else None
@@ -309,6 +319,12 @@ def run(
         trace.chosen["id"], trace.chosen["version"], success=not result.is_error, latency_ms=result.latency_ms, registry_dir=registry_dir
     )
     console.print(f"[bold green]result[/bold green] ({result.latency_ms:.0f}ms): {escape(str(result.output))}")
+
+    if sign_receipt_key:
+        private_key = signing.load_private_key(sign_receipt_key)
+        backend_v = verification.SignedLogVerification(registry_dir)
+        receipt = backend_v.record(trace.chosen["id"], trace.chosen["version"], arguments, result.output, result.latency_ms, private_key)
+        console.print(f"[green]receipt recorded[/green] for {escape(trace.chosen['id'])}@{escape(trace.chosen['version'])} (chain hash {escape(receipt.receipt_hash()[:12])}...)")
 
 
 @main.command()
@@ -714,6 +730,95 @@ def graph_show(capability_id: str, registry_dir: Path) -> None:
         console.print("[red]cycles detected in the published registry:[/red]")
         for cycle in cycles:
             console.print(f"  {' -> '.join(escape(c) for c in cycle)}")
+
+
+def _resolve_receipt_target(capability_id: str, version: str | None, registry_dir: Path) -> str:
+    """Receipts are keyed by an exact capability_id@version, same as
+    Execution Contract's resolution — if version is omitted, resolve it to
+    the latest published version via the registry, the same lookup
+    `registry.get()` already does elsewhere."""
+    contract = registry.get(capability_id, version, registry_dir)
+    if contract is None:
+        err_console.print(f"[red]no published capability[/red] '{escape(capability_id)}'{f'@{escape(version)}' if version else ''} in {escape(str(registry_dir))}")
+        raise SystemExit(1)
+    return contract["version"]
+
+
+@main.group(name="receipts")
+def receipts_group() -> None:
+    """Tool Receipts commands — lightweight signed attestations of what a capability call actually did, chained per capability@version so tampering is detectable."""
+
+
+@receipts_group.command(name="chain")
+@click.argument("capability_id")
+@click.option("--version", default=None, help="Defaults to the latest published version.")
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+def receipts_chain(capability_id: str, version: str | None, registry_dir: Path) -> None:
+    """List every recorded Tool Receipt for CAPABILITY_ID, oldest first."""
+    resolved_version = _resolve_receipt_target(capability_id, version, registry_dir)
+    backend = verification.SignedLogVerification(registry_dir)
+    chain = backend.chain(capability_id, resolved_version)
+    if not chain:
+        console.print(f"[yellow]no receipts recorded[/yellow] for {escape(capability_id)}@{escape(resolved_version)}")
+        return
+    table = Table(title=f"Tool Receipts: {capability_id}@{resolved_version}")
+    table.add_column("timestamp")
+    table.add_column("latency_ms")
+    table.add_column("inputs_hash")
+    table.add_column("output_hash")
+    for r in chain:
+        table.add_row(r.timestamp, f"{r.latency_ms:.0f}", r.inputs_hash[:16] + "...", r.output_hash[:16] + "...")
+    console.print(table)
+
+
+@receipts_group.command(name="verify")
+@click.argument("capability_id")
+@click.option("--version", default=None, help="Defaults to the latest published version.")
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+def receipts_verify(capability_id: str, version: str | None, registry_dir: Path) -> None:
+    """Verify CAPABILITY_ID's receipt chain: every signature is genuinely
+    valid, and no entry has been altered, reordered, or deleted."""
+    resolved_version = _resolve_receipt_target(capability_id, version, registry_dir)
+    backend = verification.SignedLogVerification(registry_dir)
+    result = backend.verify_chain(capability_id, resolved_version)
+    if result.valid:
+        console.print(f"[bold green]VALID[/bold green]: {escape(result.reason)}")
+    else:
+        console.print(f"[bold red]INVALID[/bold red]: {escape(result.reason)}")
+        raise SystemExit(1)
+
+
+@main.group(name="bom")
+def bom_group() -> None:
+    """AI-BOM commands — a real, generated Bill of Materials for a published Capability Contract, CycloneDX-shaped."""
+
+
+@bom_group.command(name="show")
+@click.argument("capability_id")
+@click.option("--version", default=None, help="Defaults to the latest published version.")
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--sign", "sign_key", type=click.Path(exists=True, path_type=Path), default=None, help="Private key .pem — sign the generated BOM (Ed25519, same mechanism as `tf sign`).")
+@click.option("--out", type=click.Path(path_type=Path), default=None, help="Write the BOM JSON to this file instead of printing it.")
+def bom_show(capability_id: str, version: str | None, registry_dir: Path, sign_key: Path | None, out: Path | None) -> None:
+    """Render CAPABILITY_ID's AI-BOM: the wrapped server/agent, any declared
+    model/training-data provenance, and real capability dependencies (same
+    resolution the Planner already enforces), CycloneDX-shaped."""
+    contract = registry.get(capability_id, version, registry_dir)
+    if contract is None:
+        err_console.print(f"[red]no published capability[/red] '{escape(capability_id)}'{f'@{escape(version)}' if version else ''} in {escape(str(registry_dir))}")
+        raise SystemExit(1)
+
+    bom = bom_lib.build_bom(contract, registry_dir)
+    if sign_key:
+        private_key = signing.load_private_key(sign_key)
+        bom = signing.sign_contract(bom, private_key)
+
+    output = json.dumps(bom, indent=2)
+    if out:
+        out.write_text(output, encoding="utf-8")
+        console.print(f"[green]wrote[/green] {escape(str(out))}")
+    else:
+        console.print_json(output)
 
 
 if __name__ == "__main__":

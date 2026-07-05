@@ -29,6 +29,7 @@ thinkingfabric/
 │   ├── git-status.capability.yaml
 │   ├── git-log.capability.yaml
 │   ├── research-agent.behavior.yaml
+│   ├── research-agent-delegate.behavior.yaml
 │   ├── time-convert-run.execution.yaml
 │   └── time-relay.swarm.yaml
 ├── src/thinkingfabric/            # the reference implementation (pip installable, `tf` CLI)
@@ -50,7 +51,9 @@ thinkingfabric/
 │   ├── registry_remote.py         # RemoteRegistry — the RegistryBackend client half (stdlib urllib)
 │   ├── sandbox.py                 # wraps.resource_limits: real memory/CPU-time caps (POSIX ulimit / Windows Job Objects)
 │   ├── llm_planner.py             # NL-to-plan routing: real OpenRouter LLM call, verified against registry + inputs schema before executing
-│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/ask/benchmark/keygen/sign/verify/behavior/execution/swarm/graph/registry-server)
+│   ├── verification.py            # Tool Receipts: signed, chained per-call attestations (VerificationBackend Protocol)
+│   ├── bom.py                     # AI-BOM: generated, signable CycloneDX-shaped Bill of Materials for a Capability Contract
+│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/ask/benchmark/keygen/sign/verify/behavior/execution/swarm/graph/registry-server/receipts/bom)
 │   ├── _yaml.py                   # fast + verified-safe YAML loading
 │   └── schemas/{capability,behavior,execution,swarm}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
 ├── tests/                         # pytest, zero mocked MCP/A2A calls
@@ -93,6 +96,8 @@ None of the four care whether the Registry they're resolving capabilities agains
 
 Swarm Contract is orthogonal to the other three rather than another rung below them: `SwarmSession` constructs one `BehaviorSession` per declared agent and runs a fixed, declared pipeline of steps across them, resolving `{{step_name.field.path}}` placeholders in later steps' arguments against earlier steps' real `ExecutionResult.output`. Each agent's own Behavior Contract enforcement (budget, permissions, risk parity, HITL) is untouched underneath — Swarm Contract adds sequencing and data flow, it doesn't bypass anything.
 
+A Behavior Contract can also declare `delegation.delegated_from`, a relative path to another Behavior Contract file it's a delegate of — the same path-resolution pattern Swarm Contract already uses for `agents.*.behavior_contract`. `behavior.check_delegation` enforces it's a genuine narrowing (resolved capabilities and declared permissions each a subset of the parent's, never wider), and multi-hop chains fall out for free: validating a contract recursively validates the parent it delegates from.
+
 The Planner and Runtime are what the other three ultimately reach: a Capability Contract tells them what's possible, a Behavior Contract (via `BehaviorSession`) restricts what's allowed for a given agent across many calls, and an Execution Contract (`run_execution_contract()`) pins down and then checks the specific parameters and outcome of exactly one call — resolved by an exact `registry.get()` lookup rather than the Planner's ranked search, since it names one concrete capability rather than asking the system to choose among candidates. Swarm Contract reaches them only indirectly, one `BehaviorSession` at a time per pipeline step, as described above.
 
 ## CLI command reference
@@ -110,6 +115,9 @@ The Planner and Runtime are what the other three ultimately reach: a Capability 
 - `graph show <capability_id>` — render the real dependency tree (missing dependencies and cycles both flagged); the Planner now rejects any candidate whose declared `dependencies` don't resolve in the registry
 - `search --semantic "<natural language query>"` — real embedding-based similarity ranking instead of dot-hierarchy prefix matching; needs the `semantic` extra (`pip install thinkingfabric[semantic]`)
 - `ask "<natural language query>"` — real LLM call (OpenRouter) translates free text into a `capability_id` + `arguments`, verified against the registry and that capability's own `inputs` schema before it's ever handed to `planner.plan()`; needs `OPENROUTER_API_KEY` in the environment, no extra dependency (`--model` to override the free-tier default, `--dry-run` to see the translation without executing)
+- `run ... --sign-receipt <key.pem>` — after executing, record a signed Tool Receipt attesting this call's inputs/output/latency, chained to any earlier receipts for this capability@version
+- `receipts chain <capability_id>` / `receipts verify <capability_id>` — list a capability's real receipt chain, or verify every signature and link in it is intact (tampering breaks verification, not just a warning)
+- `bom show <capability_id>` — render a generated, CycloneDX-shaped AI-BOM built from the contract's `wraps`/`dependencies`/`license`/`model_dependency`/`training_data_ref` fields (`--sign` to sign it, reusing `tf sign`'s same Ed25519 mechanism; `--out` to write to a file)
 
 ## Full command walkthrough
 
@@ -168,6 +176,22 @@ tf search "I need something to read source code from a repository" --semantic --
 # capability or a bad argument is caught here, not run
 export OPENROUTER_API_KEY=sk-or-...
 tf ask "convert 9am UTC to Kolkata time" --registry-dir ~/.thinkingfabric/registry
+
+# a delegate Behavior Contract narrows what its parent allows — this one only
+# gets time.convert and zero permissions, a strict subset of
+# research-agent.behavior.yaml's [time.convert, github.search.code]
+tf behavior validate EXAMPLES/research-agent-delegate.behavior.yaml --registry-dir ~/.thinkingfabric/registry
+
+# sign a Tool Receipt after a real execution, then verify the chain — tampering
+# with a recorded receipt (edit the log file directly) breaks verification
+tf run time.convert --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=UTC --sign-receipt ~/.thinkingfabric/keys/mykey.pem --registry-dir ~/.thinkingfabric/registry
+tf receipts chain time.convert --registry-dir ~/.thinkingfabric/registry
+tf receipts verify time.convert --registry-dir ~/.thinkingfabric/registry
+
+# tf bom show renders a generated, CycloneDX-shaped AI-BOM from the contract's
+# existing fields (wraps/dependencies/license) plus model_dependency/
+# training_data_ref if declared; --sign reuses tf sign's same Ed25519 mechanism
+tf bom show time.convert --registry-dir ~/.thinkingfabric/registry --sign ~/.thinkingfabric/keys/mykey.pem
 ```
 
 ## Development environment

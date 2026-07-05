@@ -205,6 +205,54 @@ def test_behavior_validate_failure_reports_risk_parity_violation(tmp_path, popul
     assert "medium" in result.output
 
 
+def test_behavior_validate_delegate_success(research_agent_delegate_behavior_path, populated_registry):
+    result = _run(["behavior", "validate", str(research_agent_delegate_behavior_path), "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    assert "VALID" in result.output
+    assert "research.agent.delegate.v1" in result.output
+
+
+def test_behavior_validate_rejects_delegate_that_widens_permissions(tmp_path, populated_registry):
+    import yaml
+
+    parent = tmp_path / "parent.behavior.yaml"
+    parent.write_text(
+        yaml.safe_dump(
+            {
+                "contract_id": "parent.v1",
+                "version": "1.0.0",
+                "tools": {"allowed_capabilities": ["time.convert"]},
+                "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": []},
+                "risk": {"risk_level": "low"},
+                "governance": {"hitl_required": False},
+            }
+        )
+    )
+    child = tmp_path / "child.behavior.yaml"
+    child.write_text(
+        yaml.safe_dump(
+            {
+                "contract_id": "child.v1",
+                "version": "1.0.0",
+                "delegation": {"delegated_from": "parent.behavior.yaml"},
+                "tools": {"allowed_capabilities": ["github.search.code"]},
+                "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": ["internet", "github"]},
+                "risk": {"risk_level": "medium"},
+                "governance": {"hitl_required": False},
+            }
+        )
+    )
+    result = _run(["behavior", "validate", str(child), "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 1
+    assert "delegation violation" in result.output
+
+
+def test_behavior_inspect_shows_delegation(research_agent_delegate_behavior_path):
+    result = _run(["behavior", "inspect", str(research_agent_delegate_behavior_path)])
+    assert result.exit_code == 0
+    assert "research-agent.behavior.yaml" in result.output
+
+
 def test_behavior_inspect_renders_contract(research_agent_behavior_path):
     result = _run(["behavior", "inspect", str(research_agent_behavior_path)])
     assert result.exit_code == 0
@@ -435,3 +483,89 @@ def test_ask_dry_run_does_not_execute(populated_registry):
     ])
     assert result.exit_code == 0
     assert "not executing" in result.output
+
+
+def test_run_with_sign_receipt_records_a_verifiable_receipt(tmp_path, populated_registry):
+    key_dir = tmp_path / "keys"
+    _run(["keygen", "--name", "receipttest", "--key-dir", str(key_dir)])
+
+    result = _run([
+        "run", "time.convert",
+        "--arg", "source_timezone=UTC",
+        "--arg", "time=09:00",
+        "--arg", "target_timezone=UTC",
+        "--registry-dir", str(populated_registry),
+        "--sign-receipt", str(key_dir / "receipttest.pem"),
+    ])
+    assert result.exit_code == 0
+    assert "receipt recorded" in result.output
+
+    verify_result = _run(["receipts", "verify", "time.convert", "--registry-dir", str(populated_registry)])
+    assert verify_result.exit_code == 0
+    assert "VALID" in verify_result.output
+
+    chain_result = _run(["receipts", "chain", "time.convert", "--registry-dir", str(populated_registry)])
+    assert chain_result.exit_code == 0
+    assert "time.convert@1.0.0" in chain_result.output
+
+
+def test_run_without_sign_receipt_records_no_receipt(populated_registry):
+    result = _run([
+        "run", "time.convert",
+        "--arg", "source_timezone=UTC",
+        "--arg", "time=09:00",
+        "--arg", "target_timezone=UTC",
+        "--registry-dir", str(populated_registry),
+    ])
+    assert result.exit_code == 0
+    assert "receipt recorded" not in result.output
+
+    chain_result = _run(["receipts", "chain", "time.convert", "--registry-dir", str(populated_registry)])
+    assert chain_result.exit_code == 0
+    assert "no receipts recorded" in chain_result.output
+
+
+def test_receipts_verify_unknown_capability_fails_cleanly(registry_dir):
+    result = _run(["receipts", "verify", "nothing.here", "--registry-dir", str(registry_dir)])
+    assert result.exit_code == 1
+
+
+def test_bom_show_renders_cyclonedx_json(populated_registry):
+    import json
+
+    result = _run(["bom", "show", "time.convert", "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["bomFormat"] == "CycloneDX"
+    assert payload["metadata"]["component"]["name"] == "time.convert"
+
+
+def test_bom_show_unknown_capability_fails_cleanly(registry_dir):
+    result = _run(["bom", "show", "nothing.here", "--registry-dir", str(registry_dir)])
+    assert result.exit_code == 1
+
+
+def test_bom_show_with_sign_produces_a_verifiable_bom(tmp_path, populated_registry):
+    import json
+
+    key_dir = tmp_path / "keys"
+    _run(["keygen", "--name", "bomtest", "--key-dir", str(key_dir)])
+
+    result = _run(["bom", "show", "time.convert", "--registry-dir", str(populated_registry), "--sign", str(key_dir / "bomtest.pem")])
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert "signature" in payload
+
+    from thinkingfabric.signing import verify_contract
+
+    assert verify_contract(payload).valid is True
+
+
+def test_bom_show_with_out_writes_to_file(tmp_path, populated_registry):
+    import json
+
+    out_path = tmp_path / "bom.json"
+    result = _run(["bom", "show", "time.convert", "--registry-dir", str(populated_registry), "--out", str(out_path)])
+    assert result.exit_code == 0
+    payload = json.loads(out_path.read_text())
+    assert payload["bomFormat"] == "CycloneDX"

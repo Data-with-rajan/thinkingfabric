@@ -32,6 +32,13 @@ being explicit about that split matters as much as the enforcement itself
                                        narrower check rather than folding into risk_level.
     - governance.hitl_required      — session refuses to execute unless given an
                                        `approve` callback that returns True for that call
+    - delegation.delegated_from     — if present, this contract's resolved
+                                       tools.allowed_capabilities must be a subset of the
+                                       parent contract's (loaded from the referenced file),
+                                       and execution.allowed_permissions must be a subset
+                                       of the parent's too — see check_delegation. Multi-hop
+                                       chains are enforced transitively, since validating a
+                                       contract also (recursively) validates its own parent.
 
   DECLARED ONLY, not enforced (no subsystem exists yet to check them against):
     - mission.*                     — descriptive context, not machine-checkable
@@ -199,24 +206,85 @@ def check_sandbox_requirement(behavior_contract: dict, resolved_capabilities: li
         raise BehaviorContractError(violations)
 
 
-def _validate_all(behavior_contract: dict, registry_dir: Path) -> list[dict]:
+def check_delegation(
+    behavior_contract: dict, resolved_capabilities: list[dict], parent_contract: dict, parent_resolved_capabilities: list[dict]
+) -> None:
+    """Multi-hop delegation: a contract that declares `delegation` is one
+    hop in an authorization chain, and must only ever narrow what it was
+    delegated — never widen it. Two independent checks, both against the
+    immediate parent (transitivity across further hops falls out for free:
+    if this contract's set is <= its parent's, and the parent's is <= its
+    own parent's, this contract's is automatically <= the grandparent's too,
+    without needing to walk the whole chain here):
+
+    - every capability id this contract resolves to must also be one the
+      parent resolves to (matched by exact id, not the raw allow-list query
+      string, since two different prefix queries can still resolve to
+      overlapping or identical concrete capability sets)
+    - every permission this contract declares in execution.allowed_permissions
+      must be one the parent also declares there
+    """
+    parent_ids = frozenset(c["id"] for c in parent_resolved_capabilities)
+    child_ids = frozenset(c["id"] for c in resolved_capabilities)
+    extra_capabilities = child_ids - parent_ids
+    if extra_capabilities:
+        raise BehaviorContractError(
+            [
+                f"delegation violation: {behavior_contract.get('contract_id')} allows {sorted(extra_capabilities)}, "
+                f"which its delegator {parent_contract.get('contract_id')} does not allow — a delegate's "
+                "allowed_capabilities must be a subset of its delegator's, never wider"
+            ]
+        )
+
+    parent_permissions = frozenset(parent_contract.get("execution", {}).get("allowed_permissions", []) or [])
+    child_permissions = frozenset(behavior_contract.get("execution", {}).get("allowed_permissions", []) or [])
+    extra_permissions = child_permissions - parent_permissions
+    if extra_permissions:
+        raise BehaviorContractError(
+            [
+                f"delegation violation: {behavior_contract.get('contract_id')} declares allowed_permissions "
+                f"{sorted(extra_permissions)}, which its delegator {parent_contract.get('contract_id')} does not "
+                "declare — a delegate's permissions must be a subset of its delegator's, never wider"
+            ]
+        )
+
+
+def _validate_all(behavior_contract: dict, registry_dir: Path, base_dir: Path | None = None) -> list[dict]:
     """Shared by load_and_validate() (file-based, used by the CLI for early
     failure with good error messages) and BehaviorSession.__post_init__
     (dict-based, for programmatic callers that build a contract in memory) —
-    both need the same schema + resolution + risk-parity + sandbox checks."""
+    both need the same schema + resolution + risk-parity + sandbox +
+    delegation checks.
+
+    `base_dir` is where `delegation.delegated_from`'s relative path resolves
+    — same resolution pattern as Swarm Contract's agents.*.behavior_contract
+    (swarm.py). Defaults to the current working directory for callers that
+    don't have a natural file location (e.g. a contract built in memory)."""
     validate_schema(behavior_contract)
     resolved = resolve_allowed_capabilities(behavior_contract, registry_dir)
     check_risk_parity(behavior_contract, resolved)
     check_sandbox_requirement(behavior_contract, resolved)
+
+    delegation = behavior_contract.get("delegation")
+    if delegation:
+        base = base_dir or Path.cwd()
+        parent_path = base / delegation["delegated_from"]
+        parent_contract = load_behavior_contract_file(parent_path)
+        # Recursive: also validates the parent's own delegation chain, if any.
+        parent_resolved = _validate_all(parent_contract, registry_dir, base_dir=parent_path.parent)
+        check_delegation(behavior_contract, resolved, parent_contract, parent_resolved)
+
     return resolved
 
 
 def load_and_validate(path: str | Path, registry_dir: Path = registry.DEFAULT_REGISTRY_DIR) -> dict:
     """Load a Behavior Contract file, validate its schema, resolve every
-    tools.allowed_capabilities entry against the registry, and check risk
-    parity. Raises BehaviorContractError on any failure."""
+    tools.allowed_capabilities entry against the registry, check risk
+    parity, and (if declared) validate its delegation chain. Raises
+    BehaviorContractError on any failure."""
+    path = Path(path)
     behavior_contract = load_behavior_contract_file(path)
-    _validate_all(behavior_contract, registry_dir)
+    _validate_all(behavior_contract, registry_dir, base_dir=path.parent)
     return behavior_contract
 
 
@@ -230,6 +298,7 @@ def render(behavior_contract: dict) -> Table:
     governance = behavior_contract.get("governance", {}) or {}
     mission = behavior_contract.get("mission", {}) or {}
     ethics = behavior_contract.get("ethics", {}) or {}
+    delegation = behavior_contract.get("delegation", {}) or {}
 
     table = Table(
         title=f"Behavior Contract — {behavior_contract.get('contract_id')}@{behavior_contract.get('version')}",
@@ -251,6 +320,7 @@ def render(behavior_contract: dict) -> Table:
     table.add_row("Memory policy (declared only)", governance.get("memory_policy", "—"))
     table.add_row("Data residency (declared only)", ", ".join(governance.get("data_residency", []) or []) or "—")
     table.add_row("Ethics (declared only)", ", ".join(k for k, v in ethics.items() if v) or "—")
+    table.add_row("Delegated from [enforced: subset check]", delegation.get("delegated_from", "—"))
 
     return table
 
@@ -271,12 +341,13 @@ class BehaviorSession:
 
     contract: dict
     registry_dir: Path = registry.DEFAULT_REGISTRY_DIR
+    base_dir: Path = field(default_factory=Path.cwd)
     approve: Callable[[str, dict], bool] | None = None
     calls_made: int = field(default=0, init=False)
     _started_at: float = field(default_factory=time.monotonic, init=False)
 
     def __post_init__(self) -> None:
-        resolved = _validate_all(self.contract, self.registry_dir)
+        resolved = _validate_all(self.contract, self.registry_dir, base_dir=self.base_dir)
         self._allowed_ids = frozenset(c["id"] for c in resolved)
 
     def _check_budget(self) -> None:

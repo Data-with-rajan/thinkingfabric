@@ -1,0 +1,43 @@
+# Worked example of a delegation chain: this contract declares
+# delegation.delegated_from pointing at research-agent.behavior.yaml (in the
+# same directory), and behavior.check_delegation enforces that everything
+# below is a genuine narrowing of the parent, never a widening:
+#
+# - tools.allowed_capabilities here is [time.convert], a strict subset of
+#   the parent's [time.convert, github.search.code] — this delegate may NOT
+#   also search GitHub code just because its delegator can.
+# - execution.allowed_permissions here is [] (time.convert needs none),
+#   a subset of the parent's [internet, github].
+#
+# Risk parity (behavior.check_risk_parity) is checked independently and
+# still applies: since this contract only allows time.convert (implied risk
+# "low"), risk_level: low is valid here even though the parent needed
+# "medium" to cover github.search.code — delegation narrows the allow-list,
+# and risk parity is re-derived from whatever that narrowed list actually
+# is, not inherited wholesale from the parent's own risk_level.
+#
+# Validate against: ../SPEC/behavior.schema.json
+
+contract_id: research.agent.delegate.v1
+version: 1.0.0
+description: A delegate of research.agent.v1, narrowed to time-conversion lookups only.
+
+delegation:
+  delegated_from: research-agent.behavior.yaml
+
+tools:
+  allowed_capabilities:
+    - time.convert
+
+execution:
+  max_tool_calls: 5
+  timeout_seconds: 120
+  allowed_permissions: []
+
+risk:
+  risk_level: low
+  require_sandbox: false
+  logging_required: true
+
+governance:
+  hitl_required: false

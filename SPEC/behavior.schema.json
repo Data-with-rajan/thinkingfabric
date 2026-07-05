@@ -93,6 +93,18 @@
       },
       "additionalProperties": false
     },
+    "delegation": {
+      "type": "object",
+      "description": "Optional: declares this Behavior Contract as a delegate of another one, one hop in an authorization chain. ENFORCED at validation time: tools.allowed_capabilities must resolve to a subset of the parent's resolved allowed capabilities, and execution.allowed_permissions must be a subset of the parent's — permissions/capabilities can only shrink at each hop, never grow. Multi-hop chains are enforced transitively: validating a contract also (recursively) validates the parent it delegates from, and its parent, and so on.",
+      "properties": {
+        "delegated_from": {
+          "type": "string",
+          "description": "Path to the parent Behavior Contract file this one is a delegate of, resolved the same way Swarm Contract resolves agents.*.behavior_contract: relative to whichever directory this contract itself was loaded from."
+        }
+      },
+      "required": ["delegated_from"],
+      "additionalProperties": false
+    },
     "governance": {
       "type": "object",
       "required": ["hitl_required"],

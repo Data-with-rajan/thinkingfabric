@@ -7,6 +7,7 @@ GITHUB_EXAMPLE = REPO_ROOT / "EXAMPLES" / "github-search-code.capability.yaml"
 TIME_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-convert.capability.yaml"
 FETCH_EXAMPLE = REPO_ROOT / "EXAMPLES" / "web-fetch.capability.yaml"
 RESEARCH_AGENT_BEHAVIOR_EXAMPLE = REPO_ROOT / "EXAMPLES" / "research-agent.behavior.yaml"
+RESEARCH_AGENT_DELEGATE_BEHAVIOR_EXAMPLE = REPO_ROOT / "EXAMPLES" / "research-agent-delegate.behavior.yaml"
 TIME_CONVERT_RUN_EXECUTION_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-convert-run.execution.yaml"
 GIT_STATUS_EXAMPLE = REPO_ROOT / "EXAMPLES" / "git-status.capability.yaml"
 GIT_LOG_EXAMPLE = REPO_ROOT / "EXAMPLES" / "git-log.capability.yaml"
@@ -40,6 +41,15 @@ def research_agent_behavior_path() -> Path:
     (the honest minimum for allowing github.search.code's implied-medium
     permissions), so it round-trips cleanly against that fixture."""
     return RESEARCH_AGENT_BEHAVIOR_EXAMPLE
+
+
+@pytest.fixture
+def research_agent_delegate_behavior_path() -> Path:
+    """Delegates from research-agent.behavior.yaml in the same directory —
+    narrows tools.allowed_capabilities to just time.convert and
+    execution.allowed_permissions to none, both genuine subsets of the
+    parent's."""
+    return RESEARCH_AGENT_DELEGATE_BEHAVIOR_EXAMPLE
 
 
 @pytest.fixture

@@ -66,6 +66,8 @@ After the first push, the full 9-way matrix passed on the first attempt — nota
 
 Follow `EXAMPLES/research-agent.behavior.yaml`'s pattern: pick real, already-published Capability Contracts for `tools.allowed_capabilities`, and run `tf behavior validate` against a registry that actually has them published — risk-parity failures are only caught this way, not by reading the schema alone.
 
+For a delegate contract (`delegation.delegated_from`), follow `EXAMPLES/research-agent-delegate.behavior.yaml`'s pattern instead: the referenced parent file must exist in the same directory (same path-resolution rule as Swarm Contract's `agents.*.behavior_contract`), and the delegate's `tools.allowed_capabilities`/`execution.allowed_permissions` must each be a genuine subset of the parent's — `tf behavior validate` catches a widening violation the same way it catches a risk-parity one.
+
 ## License
 
 Apache-2.0 (see `LICENSE`), matching `pyproject.toml`.

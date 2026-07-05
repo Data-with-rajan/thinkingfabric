@@ -193,7 +193,9 @@ class SwarmSession:
         for agent_name, agent_spec in self.swarm_contract["agents"].items():
             behavior_path = self.base_dir / agent_spec["behavior_contract"]
             behavior_contract = behavior.load_and_validate(behavior_path, self.registry_dir)
-            self._sessions[agent_name] = behavior.BehaviorSession(behavior_contract, registry_dir=self.registry_dir, approve=self.approve)
+            self._sessions[agent_name] = behavior.BehaviorSession(
+                behavior_contract, registry_dir=self.registry_dir, base_dir=behavior_path.parent, approve=self.approve
+            )
 
     def run_pipeline(self) -> list[SwarmStepResult]:
         """Run every declared step in order, real execution each time (no

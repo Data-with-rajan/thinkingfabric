@@ -15,6 +15,17 @@ The same gate is reusable by a Behavior Contract: `execution.allowed_permissions
 
 **What this is not:** a selection-time gate, not OS-level sandboxing. It stops the Planner from *choosing* to run something that declares more access than you've allowed — it can't stop a process you've explicitly allowed from misusing that access (no network namespace, no filesystem jail; see "Resource-limit sandboxing" below for what real containment does exist).
 
+## Multi-hop delegation
+
+```bash
+tf behavior validate child.behavior.yaml     # child declares delegation.delegated_from: parent.behavior.yaml
+# REJECTED if child's allowed_capabilities or allowed_permissions is wider than parent.behavior.yaml's
+```
+
+A real gap in every single-agent identity model this project surveyed (OASF, AIUC-1, AGNTCY's ADS): an agent acting on behalf of another agent, acting on behalf of a user, creates an authorization chain with no standard representation — a flat Behavior Contract has no way to say "this session's access is itself bounded by whoever handed it that access." `delegation.delegated_from` (`behavior.check_delegation`) closes this: a delegate's resolved `tools.allowed_capabilities` must be a subset of its delegator's, and its `execution.allowed_permissions` must be a subset too — checked by exact set comparison, not by trusting the declared query strings to overlap correctly. Multi-hop chains are enforced transitively: validating a contract also recursively validates the parent it delegates from, so a three-hop chain can't smuggle in extra access at the middle hop by never being checked against the grandparent — it's checked against its immediate parent, which was itself already checked against its own parent when it was validated.
+
+**What this doesn't cover:** the delegation chain is a file-path reference (same pattern as Swarm Contract's `agents.*.behavior_contract`), not a cryptographically signed handoff — nothing stops someone from editing a delegate's own file to point `delegated_from` at a more permissive parent, since the file itself isn't signed. Combining this with Tool Receipts' signing mechanism (below) to actually sign a delegation grant is a real next step, not built here.
+
 ## Resource-limit sandboxing
 
 ```yaml
@@ -60,6 +71,17 @@ tf ask "convert 9am UTC to Kolkata time"
 ## Signing
 
 Real Ed25519 signing (`cryptography` library) — a valid signature proves the contract's content is unchanged since signing and was produced by whoever holds the private key. It does **not** prove that key belongs to the claimed `publisher`; that's a key-discovery/trust-anchor problem for a later phase (same one SSH's trust-on-first-use solves differently) — see `signing.py`'s module docstring. Signature validity is a real, weighted (25%) component of the computed Trust Score.
+
+## Tool Receipts
+
+```bash
+tf run time.convert --arg ... --sign-receipt ~/.thinkingfabric/keys/mykey.pem
+tf receipts verify time.convert          # detects a tampered/reordered/deleted entry, not just a missing one
+```
+
+A real, cheap alternative to proving a call's computation cryptographically (ZK-verified inference has 10,000-100,000x proving overhead — a non-starter here): a Tool Receipt attests, via a real Ed25519 signature, what a call's real inputs/output hashed to, its measured latency, and when it happened — chained per capability@version so an altered, reordered, or deleted entry breaks every signature check after it. Verified for real: editing a recorded receipt's `latency_ms` after the fact makes `tf receipts verify` fail with `INVALID`; deleting a middle entry from the log breaks the chain link, not just the deleted row's own signature.
+
+**What this is not:** it doesn't prove the computation was performed correctly, only that whoever holds the signing key attests these are the real facts of one call — same identity-vs-correctness boundary as contract signing above. Signing is opt-in per call (`--sign-receipt`), not automatic.
 
 ## Security testing, specifically — asked directly, answered precisely
 
