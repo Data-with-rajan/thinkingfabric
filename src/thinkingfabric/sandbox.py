@@ -51,15 +51,29 @@ nominal 32MB ceiling exits successfully instead of being killed. This is a
 well-documented characteristic of macOS's XNU kernel (its VM subsystem
 doesn't tie process termination to address-space limits the way Linux and
 Windows do), not a bug in `wrap_command_posix()` — `max_cpu_seconds`'s
-`ulimit -t` (RLIMIT_CPU) works correctly on macOS, confirmed by CI. So in
-practice: `max_cpu_seconds` is reliably enforced on Linux, macOS, and
-Windows; `max_memory_mb` is reliably enforced on Linux and Windows only —
-still applied on macOS (harmless, and does constrain some allocation
-patterns), just not guaranteed to kill an over-budget process there.
+`ulimit -t` (RLIMIT_CPU) works correctly on macOS, confirmed by CI.
+
+Real fix rather than an accepted gap: since `ulimit -v` doesn't tie
+termination to the address-space limit on macOS, `watch_memory_macos()`
+polls the actual spawned process's real RSS (resident set size) via
+`psutil` and kills it directly the moment it crosses `max_memory_mb` — the
+same "find the real PID via psutil, since the `mcp` SDK never exposes it"
+technique `find_new_child_pid()` already uses for Windows (that function
+was never actually Windows-specific in its own implementation — only its
+one caller was — so it's shared by both paths now). `runtime.py`'s
+`McpStdioAdapter` runs this as a background task alongside the batch of
+tool calls when `sys.platform == "darwin"` and `max_memory_mb` is declared,
+cancelling it once the batch finishes either way. So in practice:
+`max_cpu_seconds` is reliably enforced on Linux, macOS, and Windows via
+`ulimit -t`/Job Objects; `max_memory_mb` is enforced on Linux and Windows
+the same way, and on macOS via this polling watchdog instead — real
+enforcement on all three platforms, by two different mechanisms depending
+on what each OS actually gives you to work with.
 """
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import time
 
@@ -91,12 +105,16 @@ def wrap_command_posix(command: str, args: list[str], max_memory_mb: int | None,
 
 
 def find_new_child_pid(command: str, since: float, timeout_s: float = 5.0) -> int | None:
-    """Windows only: poll for a new direct child of this process whose
-    executable matches `command`, that appeared after `since` (a
-    time.monotonic() timestamp taken just before the launch). Returns None
-    if nothing matched within timeout_s — a benign race (e.g. a very fast
-    call that already finished), not an error."""
-    import psutil  # lazy: only needed on the Windows resource-limit path
+    """Poll for a new direct child of this process whose executable matches
+    `command`, that appeared after `since` (a time.monotonic() timestamp
+    taken just before the launch). Returns None if nothing matched within
+    timeout_s — a benign race (e.g. a very fast call that already
+    finished), not an error.
+
+    Pure `psutil` logic, not actually platform-specific despite originally
+    only being called from the Windows Job Object path — `watch_memory_macos`
+    below reuses it unchanged to find the real PID it needs to poll."""
+    import psutil  # lazy: only needed on the resource-limit paths that need a real PID
 
     this_process = psutil.Process()
     deadline = time.monotonic() + timeout_s
@@ -155,3 +173,36 @@ def apply_windows_job_limits(pid: int, max_memory_mb: int | None, max_cpu_second
 
     win32job.SetInformationJobObject(job_handle, win32job.JobObjectExtendedLimitInformation, limit_info)
     win32job.AssignProcessToJobObject(job_handle, process_handle)
+
+
+async def watch_memory_macos(pid: int, max_memory_mb: int, poll_interval_s: float = 0.05) -> bool:
+    """macOS-only real fallback for the RLIMIT_AS gap documented in this
+    module's docstring: polls the process at `pid`'s actual RSS (resident
+    set size — real memory currently in use, not just address-space
+    reservation) via `psutil`, and kills it directly the moment it crosses
+    `max_memory_mb`. Returns True if it had to kill the process for
+    exceeding budget, False if the process exited (or was never found) on
+    its own first — the caller uses this to tell "killed for exceeding
+    budget" apart from "finished normally".
+
+    A tight but not zero poll interval (default 50ms): frequent enough to
+    catch a fast allocation spike before it does much damage, without
+    spinning the CPU pointlessly for a check this cheap."""
+    import psutil
+
+    limit_bytes = max_memory_mb * 1024 * 1024
+    try:
+        process = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return False
+
+    while True:
+        try:
+            if not process.is_running():
+                return False
+            if process.memory_info().rss > limit_bytes:
+                process.kill()
+                return True
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            return False
+        await asyncio.sleep(poll_interval_s)

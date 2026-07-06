@@ -125,6 +125,17 @@
         }
       },
       "additionalProperties": false
+    },
+    "signature": {
+      "type": "object",
+      "description": "Ed25519 signature over the contract's canonical content (every field except this one), same mechanism as Capability Contract signing (`tf behavior sign`/`tf behavior verify`). Optional — signing a Behavior Contract is opt-in, not required for `tf behavior validate` to pass. ENFORCED when present: if this contract is loaded as a delegation parent (or validated directly) and this block exists, it must verify — a signed contract whose signature doesn't match its content is rejected, catching post-signing tampering. Does NOT prove the signing key was authorized to grant the specific delegation/allow-list this contract declares — that's a trust-anchor problem out of scope here, same honest boundary as Capability Contract signing (see signing.py's module docstring).",
+      "properties": {
+        "algorithm": { "type": "string", "enum": ["ed25519"] },
+        "public_key": { "type": "string", "description": "Base64-encoded raw Ed25519 public key" },
+        "value": { "type": "string", "description": "Base64-encoded signature" },
+        "signed_at": { "type": "string", "description": "ISO 8601 UTC timestamp" }
+      },
+      "required": ["algorithm", "public_key", "value", "signed_at"]
     }
   }
 }

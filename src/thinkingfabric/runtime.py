@@ -32,6 +32,7 @@ Performance:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -192,6 +193,22 @@ class McpStdioAdapter(ProtocolAdapter):
                 sandbox.apply_windows_job_limits, pid, resource_limits.get("max_memory_mb"), resource_limits.get("max_cpu_seconds")
             )
 
+    @staticmethod
+    async def _watch_macos_memory(original_command: str, max_memory_mb: int, launch_started_at: float) -> None:
+        """macOS-only real fix for the RLIMIT_AS gap documented in
+        sandbox.py's module docstring: `ulimit -v` is applied but not
+        reliably enforced by the XNU kernel, so this finds the actual
+        spawned PID (same `find_new_child_pid` technique the Windows path
+        above uses) and polls its real RSS memory, killing it directly if
+        it exceeds budget. Runs as a background task for the lifetime of
+        the batch — see execute_batch() for where it's started and
+        cancelled. Best-effort: a benign race (process already exited
+        before we found its PID) is tolerated silently, same as the
+        Windows path."""
+        pid = await asyncio.to_thread(sandbox.find_new_child_pid, original_command, launch_started_at)
+        if pid is not None:
+            await sandbox.watch_memory_macos(pid, max_memory_mb)
+
     async def execute_batch(
         self, contract: dict, arguments_list: list[dict], timeout_s: float
     ) -> list[ExecutionResult]:
@@ -253,8 +270,20 @@ class McpStdioAdapter(ProtocolAdapter):
                             raise RuntimeError_(f"MCP handshake timed out after {timeout_s}s") from None
                         if resource_limits and sys.platform == "win32":
                             await self._apply_windows_resource_limits(original_command, resource_limits, launch_started_at)
-                        for arguments in arguments_list:
-                            results.append(await self._call_once(session, contract, tool_name, arguments, timeout_s))
+
+                        watchdog_task = None
+                        if resource_limits and sys.platform == "darwin" and resource_limits.get("max_memory_mb"):
+                            watchdog_task = asyncio.create_task(
+                                self._watch_macos_memory(original_command, resource_limits["max_memory_mb"], launch_started_at)
+                            )
+                        try:
+                            for arguments in arguments_list:
+                                results.append(await self._call_once(session, contract, tool_name, arguments, timeout_s))
+                        finally:
+                            if watchdog_task is not None:
+                                watchdog_task.cancel()
+                                with contextlib.suppress(asyncio.CancelledError):
+                                    await watchdog_task
             except* Exception as eg:
                 error_message = "; ".join(_flatten_exception_messages(eg))
 

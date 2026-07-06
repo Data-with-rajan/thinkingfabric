@@ -1,4 +1,4 @@
-from thinkingfabric.bom import build_bom
+from thinkingfabric.bom import build_bom, diff_bom
 from thinkingfabric.contract import load_and_validate
 from thinkingfabric.signing import generate_keypair, sign_contract, verify_contract
 
@@ -90,3 +90,67 @@ def test_tampered_bom_fails_verification(time_example_path, registry_dir):
     signed_bom["metadata"]["component"]["publisher"] = "someone-else"
     result = verify_contract(signed_bom)
     assert result.valid is False
+
+
+def test_diff_bom_reports_no_drift_for_two_boms_of_the_same_unchanged_contract(time_example_path, registry_dir):
+    contract = load_and_validate(time_example_path)
+    old_bom = build_bom(contract, registry_dir)
+    new_bom = build_bom(contract, registry_dir)  # fresh serialNumber/timestamp, same content otherwise
+    diff = diff_bom(old_bom, new_bom)
+    assert diff["changed"] is False
+    assert diff["metadata_changes"] == {}
+    assert diff["added_components"] == []
+    assert diff["removed_components"] == []
+
+
+def test_diff_bom_detects_a_license_change(time_example_path, registry_dir):
+    contract = load_and_validate(time_example_path)
+    old_bom = build_bom(contract, registry_dir)
+    contract["license"] = "Apache-2.0"  # was MIT
+    new_bom = build_bom(contract, registry_dir)
+    diff = diff_bom(old_bom, new_bom)
+    assert diff["changed"] is True
+    assert diff["metadata_changes"]["licenses"]["old"] == [{"license": {"id": "MIT"}}]
+    assert diff["metadata_changes"]["licenses"]["new"] == [{"license": {"id": "Apache-2.0"}}]
+
+
+def test_diff_bom_detects_a_newly_added_model_dependency(time_example_path, registry_dir):
+    contract = load_and_validate(time_example_path)
+    old_bom = build_bom(contract, registry_dir)
+    contract["model_dependency"] = {"name": "gpt-4o-mini", "provider": "openai", "version": "2026-01"}
+    new_bom = build_bom(contract, registry_dir)
+    diff = diff_bom(old_bom, new_bom)
+    assert diff["changed"] is True
+    assert len(diff["added_components"]) == 1
+    assert diff["added_components"][0]["bom-ref"] == "model:gpt-4o-mini"
+    assert diff["removed_components"] == []
+
+
+def test_diff_bom_detects_a_removed_component(time_example_path, registry_dir):
+    contract = load_and_validate(time_example_path)
+    contract["training_data_ref"] = "https://example.com/dataset-card"
+    old_bom = build_bom(contract, registry_dir)
+    del contract["training_data_ref"]
+    new_bom = build_bom(contract, registry_dir)
+    diff = diff_bom(old_bom, new_bom)
+    assert diff["changed"] is True
+    assert len(diff["removed_components"]) == 1
+    assert diff["removed_components"][0]["bom-ref"] == "training-data"
+
+
+def test_diff_bom_detects_a_changed_dependency_resolution_status(time_example_path, github_example_path, registry_dir):
+    from thinkingfabric import registry
+
+    contract = load_and_validate(time_example_path)
+    contract["dependencies"] = ["github.search.code"]
+    old_bom = build_bom(contract, registry_dir)  # not published yet -> MISSING
+
+    registry.publish(github_example_path, registry_dir)
+    new_bom = build_bom(contract, registry_dir)  # now published -> resolved
+
+    diff = diff_bom(old_bom, new_bom)
+    assert diff["changed"] is True
+    assert len(diff["changed_components"]) == 1
+    assert diff["changed_components"][0]["bom-ref"] == "capability:github.search.code"
+    assert "MISSING" in diff["changed_components"][0]["old"]["description"]
+    assert "resolved" in diff["changed_components"][0]["new"]["description"]

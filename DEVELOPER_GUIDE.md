@@ -96,7 +96,7 @@ None of the four care whether the Registry they're resolving capabilities agains
 
 Swarm Contract is orthogonal to the other three rather than another rung below them: `SwarmSession` constructs one `BehaviorSession` per declared agent and runs a fixed, declared pipeline of steps across them, resolving `{{step_name.field.path}}` placeholders in later steps' arguments against earlier steps' real `ExecutionResult.output`. Each agent's own Behavior Contract enforcement (budget, permissions, risk parity, HITL) is untouched underneath — Swarm Contract adds sequencing and data flow, it doesn't bypass anything.
 
-A Behavior Contract can also declare `delegation.delegated_from`, a relative path to another Behavior Contract file it's a delegate of — the same path-resolution pattern Swarm Contract already uses for `agents.*.behavior_contract`. `behavior.check_delegation` enforces it's a genuine narrowing (resolved capabilities and declared permissions each a subset of the parent's, never wider), and multi-hop chains fall out for free: validating a contract recursively validates the parent it delegates from.
+A Behavior Contract can also declare `delegation.delegated_from`, a relative path to another Behavior Contract file it's a delegate of — the same path-resolution pattern Swarm Contract already uses for `agents.*.behavior_contract`. `behavior.check_delegation` enforces it's a genuine narrowing (resolved capabilities and declared permissions each a subset of the parent's, never wider), and multi-hop chains fall out for free: validating a contract recursively validates the parent it delegates from. Behavior Contracts can be signed too (`tf behavior sign`/`verify`, same Ed25519 mechanism `signing.py` already provides) — `behavior.check_signature` gives this real teeth for delegation specifically: any signed contract loaded as a delegation parent whose signature no longer matches its content is rejected, so editing a parent post-signing (without the private key) breaks any delegate that points at it. Signing stays opt-in; an unsigned parent behaves exactly as before.
 
 The Planner and Runtime are what the other three ultimately reach: a Capability Contract tells them what's possible, a Behavior Contract (via `BehaviorSession`) restricts what's allowed for a given agent across many calls, and an Execution Contract (`run_execution_contract()`) pins down and then checks the specific parameters and outcome of exactly one call — resolved by an exact `registry.get()` lookup rather than the Planner's ranked search, since it names one concrete capability rather than asking the system to choose among candidates. Swarm Contract reaches them only indirectly, one `BehaviorSession` at a time per pipeline step, as described above.
 
@@ -109,6 +109,7 @@ The Planner and Runtime are what the other three ultimately reach: a Capability 
 - `publish` / `list` / `search` — Registry operations
 - `plan` / `run` / `benchmark` — Planner ranking / real execution / repeated-call latency measurement
 - `behavior validate` / `behavior inspect` / `behavior run` — Behavior Contract operations (see WHITEPAPER.md's "Behavior Contract" section)
+- `behavior sign` / `behavior verify` — Ed25519 signing for a Behavior Contract (same mechanism as `tf sign`/`tf verify`); a signed contract used as a delegation parent gets real tamper detection — see the "delegation" entry below
 - `execution validate` / `execution inspect` / `execution run` — Execution Contract operations (see WHITEPAPER.md's "Execution Contract" section)
 - `swarm validate` / `swarm inspect` / `swarm run` — Swarm Contract operations: a fixed multi-agent pipeline with real output-to-input handoff (see WHITEPAPER.md's "Swarm Contract" section)
 - `registry-server start` — run a real HTTP registry server (`--registry-dir`/`--host`/`--port`); `publish`/`search`/`plan`/`run` all accept `--registry-url` instead of `--registry-dir` to talk to one
@@ -118,6 +119,7 @@ The Planner and Runtime are what the other three ultimately reach: a Capability 
 - `run ... --sign-receipt <key.pem>` — after executing, record a signed Tool Receipt attesting this call's inputs/output/latency, chained to any earlier receipts for this capability@version
 - `receipts chain <capability_id>` / `receipts verify <capability_id>` — list a capability's real receipt chain, or verify every signature and link in it is intact (tampering breaks verification, not just a warning)
 - `bom show <capability_id>` — render a generated, CycloneDX-shaped AI-BOM built from the contract's `wraps`/`dependencies`/`license`/`model_dependency`/`training_data_ref` fields (`--sign` to sign it, reusing `tf sign`'s same Ed25519 mechanism; `--out` to write to a file)
+- `bom diff <bom-file> <capability_id>` — compare a previously-generated/signed BOM against a freshly-regenerated one, catching real drift since it was created (exits 1 if anything changed, so it's usable as a CI-style check)
 
 ## Full command walkthrough
 
@@ -179,7 +181,10 @@ tf ask "convert 9am UTC to Kolkata time" --registry-dir ~/.thinkingfabric/regist
 
 # a delegate Behavior Contract narrows what its parent allows — this one only
 # gets time.convert and zero permissions, a strict subset of
-# research-agent.behavior.yaml's [time.convert, github.search.code]
+# research-agent.behavior.yaml's [time.convert, github.search.code]. The
+# parent ships genuinely signed (tf behavior sign) so this also demonstrates
+# real tamper detection: edit any field in research-agent.behavior.yaml and
+# re-run this — it now fails with "signature failed verification"
 tf behavior validate EXAMPLES/research-agent-delegate.behavior.yaml --registry-dir ~/.thinkingfabric/registry
 
 # sign a Tool Receipt after a real execution, then verify the chain — tampering
@@ -191,7 +196,11 @@ tf receipts verify time.convert --registry-dir ~/.thinkingfabric/registry
 # tf bom show renders a generated, CycloneDX-shaped AI-BOM from the contract's
 # existing fields (wraps/dependencies/license) plus model_dependency/
 # training_data_ref if declared; --sign reuses tf sign's same Ed25519 mechanism
-tf bom show time.convert --registry-dir ~/.thinkingfabric/registry --sign ~/.thinkingfabric/keys/mykey.pem
+tf bom show time.convert --registry-dir ~/.thinkingfabric/registry --sign ~/.thinkingfabric/keys/mykey.pem --out /tmp/time-convert.bom.json
+
+# tf bom diff catches real drift: regenerates today's BOM and compares it
+# against a previously-generated one — exits 1 if the contract changed since
+tf bom diff /tmp/time-convert.bom.json time.convert --registry-dir ~/.thinkingfabric/registry
 ```
 
 ## Development environment

@@ -422,3 +422,85 @@ def test_three_hop_delegation_with_genuine_subsets_at_every_hop_passes(tmp_path,
 
     contract = behavior.load_and_validate(c_path, populated_registry)  # should not raise
     assert contract["contract_id"] == "agent.c.v1"
+
+
+def test_check_signature_passes_silently_when_no_signature_present():
+    behavior.check_signature({"contract_id": "unsigned.v1"})  # should not raise
+
+
+def test_check_signature_passes_for_a_genuinely_signed_contract():
+    from thinkingfabric.signing import generate_keypair, sign_contract
+
+    private_key, _ = generate_keypair()
+    contract = {"contract_id": "signed.v1", "tools": {"allowed_capabilities": ["time.convert"]}}
+    signed = sign_contract(contract, private_key)
+    behavior.check_signature(signed)  # should not raise
+
+
+def test_check_signature_rejects_a_tampered_signed_contract():
+    from thinkingfabric.signing import generate_keypair, sign_contract
+
+    private_key, _ = generate_keypair()
+    contract = {"contract_id": "signed.v1", "tools": {"allowed_capabilities": ["time.convert"]}}
+    signed = sign_contract(contract, private_key)
+    signed["tools"]["allowed_capabilities"].append("github.search.code")  # tamper after signing
+
+    with pytest.raises(behavior.BehaviorContractError, match="signature failed verification"):
+        behavior.check_signature(signed)
+
+
+def test_delegation_rejects_a_tampered_signed_parent(tmp_path, populated_registry):
+    """The real end-to-end case this feature exists for: a signed parent
+    that's edited after signing (without the original private key) must
+    fail delegation validation, not silently accept the tampered content —
+    this is the concrete fix for the SECURITY.md gap that nothing stopped
+    editing a delegation parent's file once it existed."""
+    from thinkingfabric.signing import generate_keypair, sign_contract
+
+    private_key, _ = generate_keypair()
+    parent = {
+        "contract_id": "parent.v1",
+        "version": "1.0.0",
+        "tools": {"allowed_capabilities": ["time.convert"]},
+        "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": []},
+        "risk": {"risk_level": "low"},
+        "governance": {"hitl_required": False},
+    }
+    signed_parent = sign_contract(parent, private_key)
+    _write_behavior_yaml(tmp_path / "parent.behavior.yaml", signed_parent)
+
+    child = {
+        "contract_id": "child.v1",
+        "version": "1.0.0",
+        "delegation": {"delegated_from": "parent.behavior.yaml"},
+        "tools": {"allowed_capabilities": ["time.convert"]},
+        "execution": {"max_tool_calls": 5, "timeout_seconds": 60, "allowed_permissions": []},
+        "risk": {"risk_level": "low"},
+        "governance": {"hitl_required": False},
+    }
+    child_path = tmp_path / "child.behavior.yaml"
+    _write_behavior_yaml(child_path, child)
+
+    # Signed parent, untampered: delegation validates fine.
+    behavior.load_and_validate(child_path, populated_registry)
+
+    # Now tamper with the parent file directly (no access to the private key)...
+    parent_path = tmp_path / "parent.behavior.yaml"
+    tampered = yaml.safe_load(parent_path.read_text())
+    tampered["execution"]["allowed_permissions"] = ["aws"]  # widen, post-signing
+    _write_behavior_yaml(parent_path, tampered)
+
+    # ...and the delegation must now be rejected, because the parent's
+    # signature no longer matches its (altered) content.
+    with pytest.raises(behavior.BehaviorContractError) as exc_info:
+        behavior.load_and_validate(child_path, populated_registry)
+    assert "signature failed verification" in exc_info.value.errors[0]
+
+
+def test_shipped_research_agent_example_is_genuinely_signed_and_verifies():
+    """The actual shipped EXAMPLES/research-agent.behavior.yaml is signed
+    for real (not a synthetic fixture) so the delegate example demonstrates
+    this feature out of the box — confirms it hasn't silently bit-rotted."""
+    contract = yaml.safe_load((REPO_ROOT / "EXAMPLES" / "research-agent.behavior.yaml").read_text())
+    assert "signature" in contract
+    behavior.check_signature(contract)  # should not raise

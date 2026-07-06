@@ -9,6 +9,15 @@
 # fail `tf behavior validate` against a registry with both published.
 #
 # Validate against: ../SPEC/behavior.schema.json
+#
+# This file is also signed (see the `signature` block at the bottom, added
+# via `tf behavior sign`) so it can serve as a real delegation parent — see
+# research-agent-delegate.behavior.yaml. Signing a Behavior Contract is
+# opt-in, but behavior.check_signature() gives real teeth to any signed
+# contract used as a delegation parent: edit any field above (without the
+# now-discarded private key) and `tf behavior validate
+# research-agent-delegate.behavior.yaml` will reject it with "signature
+# failed verification", not silently accept the tampered content.
 
 contract_id: research.agent.v1
 version: 1.0.0
@@ -44,3 +53,9 @@ governance:
   hitl_required: false
   memory_policy: session
   data_residency: [US, EU]
+
+signature:
+  algorithm: ed25519
+  public_key: uPGBcaF/fGIfEX7ptGwzAZt4lNjUJBcAwk3z1Z4/VxE=
+  value: nAafxTTYYrmnD0VMWEcSTydWRFG1AUq7SNtYb9rzEXs/o1Cb7vK+Ii3Ixrdue5XrPsDilB+4nCkMg9DU7nP+AQ==
+  signed_at: '2026-07-06T10:01:36Z'

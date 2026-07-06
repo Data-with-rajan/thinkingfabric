@@ -39,6 +39,12 @@ being explicit about that split matters as much as the enforcement itself
                                        of the parent's too — see check_delegation. Multi-hop
                                        chains are enforced transitively, since validating a
                                        contract also (recursively) validates its own parent.
+    - signature                     — if present, must verify (see check_signature) —
+                                       a contract loaded as a delegation parent whose
+                                       signature doesn't match its content is rejected,
+                                       catching tampering after signing. Absent signature
+                                       is not itself an error — signing is opt-in, same as
+                                       Capability Contract signing.
 
   DECLARED ONLY, not enforced (no subsystem exists yet to check them against):
     - mission.*                     — descriptive context, not machine-checkable
@@ -63,7 +69,7 @@ from typing import Callable
 import jsonschema
 from rich.table import Table
 
-from thinkingfabric import _yaml, history, planner, registry, runtime
+from thinkingfabric import _yaml, history, planner, registry, runtime, signing
 from thinkingfabric.contract import contract_key
 
 RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
@@ -249,18 +255,48 @@ def check_delegation(
         )
 
 
+def check_signature(behavior_contract: dict) -> None:
+    """If `behavior_contract` has a `signature` block, it must verify —
+    reusing `signing.py`'s generic `verify_contract()` unmodified (it
+    operates on any dict with a `signature` field, nothing Capability-
+    Contract-specific). A signed contract whose signature doesn't match its
+    content means it's been altered since signing — for a Behavior
+    Contract used as a delegation parent, that's exactly the tampering
+    SECURITY.md previously flagged as unmitigated (nothing stopped editing
+    a parent's file once a signature existed to check against).
+
+    Absent signature is NOT an error: signing a Behavior Contract is
+    opt-in, same as Capability Contract signing (`tf sign` is a separate,
+    explicit step, never required for `tf validate` to pass) — this
+    doesn't force every existing unsigned contract to break.
+
+    Same honesty boundary as signing.py everywhere else in this project: a
+    valid signature proves this content hasn't changed since whoever holds
+    the signing key produced it — it does NOT prove that key was
+    authorized to grant the specific delegation/allow-list this contract
+    declares. That's a trust-anchor problem out of scope here."""
+    if not behavior_contract.get("signature"):
+        return
+    result = signing.verify_contract(behavior_contract)
+    if not result.valid:
+        raise BehaviorContractError(
+            [f"{behavior_contract.get('contract_id', '<unknown>')}'s signature failed verification: {result.reason}"]
+        )
+
+
 def _validate_all(behavior_contract: dict, registry_dir: Path, base_dir: Path | None = None) -> list[dict]:
     """Shared by load_and_validate() (file-based, used by the CLI for early
     failure with good error messages) and BehaviorSession.__post_init__
     (dict-based, for programmatic callers that build a contract in memory) —
     both need the same schema + resolution + risk-parity + sandbox +
-    delegation checks.
+    signature + delegation checks.
 
     `base_dir` is where `delegation.delegated_from`'s relative path resolves
     — same resolution pattern as Swarm Contract's agents.*.behavior_contract
     (swarm.py). Defaults to the current working directory for callers that
     don't have a natural file location (e.g. a contract built in memory)."""
     validate_schema(behavior_contract)
+    check_signature(behavior_contract)
     resolved = resolve_allowed_capabilities(behavior_contract, registry_dir)
     check_risk_parity(behavior_contract, resolved)
     check_sandbox_requirement(behavior_contract, resolved)
@@ -321,6 +357,8 @@ def render(behavior_contract: dict) -> Table:
     table.add_row("Data residency (declared only)", ", ".join(governance.get("data_residency", []) or []) or "—")
     table.add_row("Ethics (declared only)", ", ".join(k for k, v in ethics.items() if v) or "—")
     table.add_row("Delegated from [enforced: subset check]", delegation.get("delegated_from", "—"))
+    sig = behavior_contract.get("signature")
+    table.add_row("Signed [enforced if present: must verify]", f"yes ({sig['public_key'][:12]}...)" if sig else "no")
 
     return table
 

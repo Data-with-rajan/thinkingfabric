@@ -490,6 +490,39 @@ def behavior_inspect(path: str) -> None:
     console.print(behavior_lib.render(contract))
 
 
+@behavior_group.command(name="sign")
+@click.argument("path", type=click.Path(exists=True))
+@click.option("--key", "key_path", type=click.Path(exists=True, path_type=Path), required=True, help="Private key .pem to sign with.")
+@click.option("--out", type=click.Path(path_type=Path), default=None, help="Output path (default: overwrite PATH).")
+def behavior_sign(path: str, key_path: Path, out: Path | None) -> None:
+    """Sign a Behavior Contract with an Ed25519 private key — optional, but
+    a signed contract used as a delegation parent gets real tamper
+    detection: `tf behavior validate` on any delegate pointing at it will
+    reject a signature that no longer matches the (possibly altered)
+    content."""
+    contract = behavior_lib.load_behavior_contract_file(path)
+    private_key = signing.load_private_key(key_path)
+    signed = signing.sign_contract(contract, private_key)
+    dest = out or Path(path)
+    dest.write_text(yaml.safe_dump(signed, sort_keys=False), encoding="utf-8")
+    console.print(f"[green]signed[/green] {escape(str(dest))} with {escape(str(key_path))}")
+
+
+@behavior_group.command(name="verify")
+@click.argument("path", type=click.Path(exists=True))
+def behavior_verify(path: str) -> None:
+    """Verify a Behavior Contract's embedded Ed25519 signature."""
+    contract = behavior_lib.load_behavior_contract_file(path)
+    result = signing.verify_contract(contract)
+    if result.valid:
+        console.print(f"[green]VALID SIGNATURE[/green] {escape(path)}")
+        console.print(f"  public key: {escape(result.public_key_b64 or '')}")
+        console.print(f"  signed at:  {escape(result.signed_at or '')}")
+    else:
+        err_console.print(f"[red]INVALID[/red] {escape(path)}: {escape(result.reason)}")
+        raise SystemExit(1)
+
+
 @behavior_group.command(name="run")
 @click.argument("path", type=click.Path(exists=True))
 @click.argument("query")
@@ -819,6 +852,44 @@ def bom_show(capability_id: str, version: str | None, registry_dir: Path, sign_k
         console.print(f"[green]wrote[/green] {escape(str(out))}")
     else:
         console.print_json(output)
+
+
+@bom_group.command(name="diff")
+@click.argument("bom_file", type=click.Path(exists=True, path_type=Path))
+@click.argument("capability_id")
+@click.option("--version", default=None, help="Defaults to the latest published version.")
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+def bom_diff(bom_file: Path, capability_id: str, version: str | None, registry_dir: Path) -> None:
+    """Compare a previously-generated BOM_FILE against a freshly-regenerated
+    AI-BOM for CAPABILITY_ID right now, catching metadata drift since the
+    old BOM was signed/generated — wraps/dependencies/license/
+    model_dependency/training_data_ref changes are all detected. Exits 1
+    if anything changed, so this is usable as a CI-style check. Does NOT
+    catch a wrapped server behaving differently from what it declares at
+    runtime — see SECURITY.md for that honest boundary."""
+    old_bom = json.loads(bom_file.read_text(encoding="utf-8"))
+
+    contract = registry.get(capability_id, version, registry_dir)
+    if contract is None:
+        err_console.print(f"[red]no published capability[/red] '{escape(capability_id)}'{f'@{escape(version)}' if version else ''} in {escape(str(registry_dir))}")
+        raise SystemExit(1)
+    new_bom = bom_lib.build_bom(contract, registry_dir)
+
+    diff = bom_lib.diff_bom(old_bom, new_bom)
+    if not diff["changed"]:
+        console.print(f"[bold green]NO DRIFT[/bold green]: {escape(str(bom_file))} still matches {escape(capability_id)}'s current state")
+        return
+
+    console.print(f"[bold red]DRIFT DETECTED[/bold red] between {escape(str(bom_file))} and {escape(capability_id)}'s current state:")
+    for field, change in diff["metadata_changes"].items():
+        console.print(f"  metadata.{escape(field)}: {escape(str(change['old']))} -> {escape(str(change['new']))}")
+    for c in diff["added_components"]:
+        console.print(f"  [green]+ added[/green] {escape(c['bom-ref'])}")
+    for c in diff["removed_components"]:
+        console.print(f"  [red]- removed[/red] {escape(c['bom-ref'])}")
+    for c in diff["changed_components"]:
+        console.print(f"  [yellow]~ changed[/yellow] {escape(c['bom-ref'])}: {escape(str(c['old']))} -> {escape(str(c['new']))}")
+    raise SystemExit(1)
 
 
 if __name__ == "__main__":

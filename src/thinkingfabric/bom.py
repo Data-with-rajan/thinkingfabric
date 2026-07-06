@@ -109,3 +109,50 @@ def build_bom(contract: dict, registry_dir: Path = DEFAULT_REGISTRY_DIR, registr
         "components": components,
         "dependencies": [{"ref": capability_id, "dependsOn": depends_on}] if depends_on else [],
     }
+
+
+def diff_bom(old_bom: dict, new_bom: dict) -> dict:
+    """Compare two BOMs for the same capability — typically one generated
+    and signed earlier, one freshly regenerated via `build_bom()` right
+    now — and report exactly what changed. This is what makes a BOM
+    something other than inert documentation: generating one is necessary
+    but not sufficient, since nothing checks it against anything unless a
+    later BOM is diffed against it. Scoped honestly: this catches metadata
+    drift (the contract's `wraps`/`dependencies`/`license`/
+    `model_dependency`/`training_data_ref` changed since the BOM was
+    signed) — it does NOT catch a wrapped server quietly behaving
+    differently from what it declares at runtime, which would need real
+    network/process monitoring of the spawned subprocess, a materially
+    bigger feature than a document diff (see SECURITY.md).
+
+    Ignores `serialNumber` (a fresh random UUID every call to `build_bom()`)
+    and `metadata.timestamp` (the generation time) — neither is drift,
+    they're just per-generation document bookkeeping that always differs
+    between two otherwise-identical BOMs.
+    """
+    old_meta = old_bom.get("metadata", {}).get("component", {}) or {}
+    new_meta = new_bom.get("metadata", {}).get("component", {}) or {}
+
+    metadata_changes = {}
+    for field in ("name", "version", "publisher", "licenses"):
+        if old_meta.get(field) != new_meta.get(field):
+            metadata_changes[field] = {"old": old_meta.get(field), "new": new_meta.get(field)}
+
+    old_components = {c["bom-ref"]: c for c in old_bom.get("components", []) or []}
+    new_components = {c["bom-ref"]: c for c in new_bom.get("components", []) or []}
+
+    added = [new_components[ref] for ref in new_components.keys() - old_components.keys()]
+    removed = [old_components[ref] for ref in old_components.keys() - new_components.keys()]
+    changed_components = [
+        {"bom-ref": ref, "old": old_components[ref], "new": new_components[ref]}
+        for ref in old_components.keys() & new_components.keys()
+        if old_components[ref] != new_components[ref]
+    ]
+
+    return {
+        "changed": bool(metadata_changes or added or removed or changed_components),
+        "metadata_changes": metadata_changes,
+        "added_components": added,
+        "removed_components": removed,
+        "changed_components": changed_components,
+    }

@@ -58,17 +58,21 @@ def test_execute_with_generous_resource_limits_still_succeeds(time_example_path)
 
 
 @pytest.mark.skipif(
-    sys.platform in ("win32", "darwin"),
-    reason="memory-limit enforcement: POSIX ulimit -v is Linux-only in practice — found via real CI, "
-    "not assumed: macOS's XNU kernel doesn't reliably enforce RLIMIT_AS (see tests/test_sandbox.py's "
-    "pytestmark_memory_enforcement comment); Windows uses a different mechanism tested separately",
+    sys.platform == "win32",
+    reason="Windows uses a structurally different mechanism (Job Objects, applied post-handshake) "
+    "tested directly in tests/test_sandbox.py rather than through this end-to-end path",
 )
 @pytest.mark.security
 def test_execute_with_unreasonably_tight_memory_limit_fails_cleanly(time_example_path):
     """Real enforcement through the actual Runtime, not just sandbox.py in
     isolation: a memory ceiling far below what mcp-server-time (a real
     Python process) needs just to start must cause the connection to fail,
-    surfaced as a clean is_error result — not a crash, not a silent no-op."""
+    surfaced as a clean is_error result — not a crash, not a silent no-op.
+    On Linux this is `ulimit -v` killing the process before it can even
+    start; on macOS (where `ulimit -v` is applied but not reliably enforced
+    by XNU — see sandbox.py's module docstring) this is instead the real
+    RSS-polling watchdog (`sandbox.watch_memory_macos`, wired into
+    McpStdioAdapter.execute_batch) killing it once it exceeds budget."""
     contract = load_and_validate(time_example_path)
     contract["wraps"]["resource_limits"] = {"max_memory_mb": 8}
     result = execute(contract, {"source_timezone": "UTC", "time": "09:00", "target_timezone": "UTC"}, timeout_s=15)

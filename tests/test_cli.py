@@ -247,6 +247,39 @@ def test_behavior_validate_rejects_delegate_that_widens_permissions(tmp_path, po
     assert "delegation violation" in result.output
 
 
+def test_behavior_sign_and_verify_round_trip(tmp_path, research_agent_behavior_path):
+    key_dir = tmp_path / "keys"
+    _run(["keygen", "--name", "behaviorsigntest", "--key-dir", str(key_dir)])
+
+    contract_copy = tmp_path / "signed.behavior.yaml"
+    contract_copy.write_text(research_agent_behavior_path.read_text())
+
+    sign_result = _run(["behavior", "sign", str(contract_copy), "--key", str(key_dir / "behaviorsigntest.pem")])
+    assert sign_result.exit_code == 0
+
+    verify_result = _run(["behavior", "verify", str(contract_copy)])
+    assert verify_result.exit_code == 0
+    assert "VALID SIGNATURE" in verify_result.output
+
+
+def test_behavior_verify_tampered_contract_fails(tmp_path, research_agent_behavior_path):
+    import yaml
+
+    key_dir = tmp_path / "keys"
+    _run(["keygen", "--name", "behaviorsigntest", "--key-dir", str(key_dir)])
+
+    contract_copy = tmp_path / "signed.behavior.yaml"
+    contract_copy.write_text(research_agent_behavior_path.read_text())
+    _run(["behavior", "sign", str(contract_copy), "--key", str(key_dir / "behaviorsigntest.pem")])
+
+    signed = yaml.safe_load(contract_copy.read_text())
+    signed["execution"]["max_tool_calls"] = 999
+    contract_copy.write_text(yaml.safe_dump(signed))
+
+    result = _run(["behavior", "verify", str(contract_copy)])
+    assert result.exit_code == 1
+
+
 def test_behavior_inspect_shows_delegation(research_agent_delegate_behavior_path):
     result = _run(["behavior", "inspect", str(research_agent_delegate_behavior_path)])
     assert result.exit_code == 0
@@ -569,3 +602,37 @@ def test_bom_show_with_out_writes_to_file(tmp_path, populated_registry):
     assert result.exit_code == 0
     payload = json.loads(out_path.read_text())
     assert payload["bomFormat"] == "CycloneDX"
+
+
+def test_bom_diff_reports_no_drift(tmp_path, populated_registry):
+    out_path = tmp_path / "bom.json"
+    _run(["bom", "show", "time.convert", "--registry-dir", str(populated_registry), "--out", str(out_path)])
+
+    result = _run(["bom", "diff", str(out_path), "time.convert", "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    assert "NO DRIFT" in result.output
+
+
+def test_bom_diff_detects_a_real_change(tmp_path, populated_registry):
+    import yaml
+
+    out_path = tmp_path / "bom.json"
+    _run(["bom", "show", "time.convert", "--registry-dir", str(populated_registry), "--out", str(out_path)])
+
+    contract_path = populated_registry / "time.convert@1.0.0.yaml"
+    contract = yaml.safe_load(contract_path.read_text())
+    contract["license"] = "Apache-2.0"
+    contract_path.write_text(yaml.safe_dump(contract))
+
+    result = _run(["bom", "diff", str(out_path), "time.convert", "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 1
+    assert "DRIFT DETECTED" in result.output
+    assert "MIT" in result.output
+    assert "Apache-2.0" in result.output
+
+
+def test_bom_diff_unknown_capability_fails_cleanly(tmp_path, registry_dir):
+    bom_path = tmp_path / "bom.json"
+    bom_path.write_text("{}")
+    result = _run(["bom", "diff", str(bom_path), "nothing.here", "--registry-dir", str(registry_dir)])
+    assert result.exit_code == 1

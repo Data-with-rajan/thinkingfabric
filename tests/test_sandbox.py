@@ -4,6 +4,7 @@ and verify the OS genuinely kills/limits it are marked `security` (heavier,
 run explicitly — same tier as the rest of this project's real hardening
 tests)."""
 
+import asyncio
 import subprocess
 import sys
 import time
@@ -120,6 +121,51 @@ def test_posix_cpu_limit_actually_kills_a_cpu_spinning_process():
     elapsed = time.monotonic() - started
     assert result.returncode != 0
     assert elapsed < 10  # generous upper bound; real kill happens within ~1-2s of the 1s budget
+
+
+@pytest.mark.security
+def test_watch_memory_macos_kills_a_process_that_exceeds_budget():
+    """Real fix for the macOS RLIMIT_AS gap above: watch_memory_macos()
+    itself is pure psutil polling logic with no platform-specific syscalls,
+    so it's genuinely testable on every OS this project's CI runs on, even
+    though it's only ever *called* from runtime.py on darwin (Linux/Windows
+    already get real enforcement via ulimit/Job Objects). Spawns a process
+    that sleeps briefly (giving the watchdog a moment to start watching)
+    then allocates far more than its budget — the watchdog must kill it."""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(0.3); x = bytearray(300 * 1024 * 1024); time.sleep(5)"],
+    )
+    try:
+        was_killed = asyncio.run(sandbox.watch_memory_macos(proc.pid, max_memory_mb=64, poll_interval_s=0.05))
+        proc.wait(timeout=15)
+        assert was_killed is True
+        assert proc.returncode != 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+@pytest.mark.security
+def test_watch_memory_macos_does_not_kill_a_well_behaved_process():
+    """The other half of proving this is real enforcement, not just
+    destructive: a process that stays under budget must run to completion
+    untouched, and watch_memory_macos() must report it wasn't killed."""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "x = bytearray(1024 * 1024)"],  # 1MB, trivial
+    )
+    try:
+        was_killed = asyncio.run(sandbox.watch_memory_macos(proc.pid, max_memory_mb=256, poll_interval_s=0.05))
+        proc.wait(timeout=15)
+        assert was_killed is False
+        assert proc.returncode == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def test_watch_memory_macos_returns_false_for_a_pid_that_never_existed():
+    was_killed = asyncio.run(sandbox.watch_memory_macos(pid=999_999_999, max_memory_mb=64))
+    assert was_killed is False
 
 
 @pytestmark_windows
