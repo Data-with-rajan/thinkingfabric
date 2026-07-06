@@ -123,6 +123,23 @@ def test_posix_cpu_limit_actually_kills_a_cpu_spinning_process():
     assert elapsed < 10  # generous upper bound; real kill happens within ~1-2s of the 1s budget
 
 
+# A real hang was found via CI, not assumed: bytearray(N)'s zero-initialized
+# pages can stay lazy/copy-on-write on Linux's glibc allocator, so RSS doesn't
+# necessarily rise just from allocating — it only rises once pages are
+# genuinely touched. Writing a byte into every page forces real residency on
+# every platform, and asyncio.wait_for's timeout means a genuine platform
+# quirk fails this test cleanly and fast instead of hanging the whole suite
+# forever, the same bug class every other "kill a hungry process" test here
+# already guarded against with subprocess.run(..., timeout=15) — this one
+# is the sole exception that had no bound at all until this fix.
+_ALLOCATE_AND_TOUCH_300MB = (
+    "import time; time.sleep(0.3); "
+    "x = bytearray(300 * 1024 * 1024); "
+    "[x.__setitem__(i, 1) for i in range(0, len(x), 4096)]; "
+    "time.sleep(5)"
+)
+
+
 @pytest.mark.security
 def test_watch_memory_macos_kills_a_process_that_exceeds_budget():
     """Real fix for the macOS RLIMIT_AS gap above: watch_memory_macos()
@@ -131,12 +148,13 @@ def test_watch_memory_macos_kills_a_process_that_exceeds_budget():
     though it's only ever *called* from runtime.py on darwin (Linux/Windows
     already get real enforcement via ulimit/Job Objects). Spawns a process
     that sleeps briefly (giving the watchdog a moment to start watching)
-    then allocates far more than its budget — the watchdog must kill it."""
-    proc = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(0.3); x = bytearray(300 * 1024 * 1024); time.sleep(5)"],
-    )
+    then allocates far more than its budget, touching every page — the
+    watchdog must kill it."""
+    proc = subprocess.Popen([sys.executable, "-c", _ALLOCATE_AND_TOUCH_300MB])
     try:
-        was_killed = asyncio.run(sandbox.watch_memory_macos(proc.pid, max_memory_mb=64, poll_interval_s=0.05))
+        was_killed = asyncio.run(
+            asyncio.wait_for(sandbox.watch_memory_macos(proc.pid, max_memory_mb=64, poll_interval_s=0.05), timeout=15)
+        )
         proc.wait(timeout=15)
         assert was_killed is True
         assert proc.returncode != 0
@@ -154,7 +172,9 @@ def test_watch_memory_macos_does_not_kill_a_well_behaved_process():
         [sys.executable, "-c", "x = bytearray(1024 * 1024)"],  # 1MB, trivial
     )
     try:
-        was_killed = asyncio.run(sandbox.watch_memory_macos(proc.pid, max_memory_mb=256, poll_interval_s=0.05))
+        was_killed = asyncio.run(
+            asyncio.wait_for(sandbox.watch_memory_macos(proc.pid, max_memory_mb=256, poll_interval_s=0.05), timeout=15)
+        )
         proc.wait(timeout=15)
         assert was_killed is False
         assert proc.returncode == 0
