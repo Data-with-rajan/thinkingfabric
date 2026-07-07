@@ -95,6 +95,18 @@ A real, cheap alternative to proving a call's computation cryptographically (ZK-
 
 `tf eval run` introduces no new attack surface of its own — `kind: capability` executes the target capability through the exact same `runtime.execute()` path `tf run` already uses (same permission/sandboxing boundaries apply), and `kind: ask` calls `llm_planner.translate_query()` through the exact same hallucination-guard checks documented under "Natural-language capability routing" above, including the same prompt-injection surface (a malicious contract's `purpose` field feeds the router's prompt during an eval run exactly as it would during a real `tf ask` call). `--update-contract` only ever writes a computed pass rate into `quality.benchmarks` — it can't be used to execute anything beyond what the eval suite's own cases already declare.
 
+## Capability Passport
+
+`tf passport show` is read-only aggregation — it introduces no new attack surface because it doesn't execute anything: every value it reports is computed by an existing module (`trust.py`, `bom.py`, `capability_graph.py`, `verification.py`, `history.py`) that already has its own, separately-covered security boundary.
+
+## Reproducibility Manifest
+
+`tf repro freeze`/`tf repro replay` execute the target capability through the exact same `runtime.execute()` path `tf run` already uses — same permission/sandboxing boundaries apply, and freezing/replaying isn't a new way to run something the Planner/permission gates wouldn't otherwise allow, since both commands take an already-resolved `capability_id` directly (like Execution Contract, not a search). A manifest's `contract_hash`/`output_hash` are hashes, not the actual contract/output content, so a manifest file itself doesn't leak anything the original contract/receipt didn't already expose.
+
+## Capability Compiler
+
+`tf compile` generates source code, which is a different risk shape from every other command here: the output is meant to be run, later, possibly in a different process or framework than ThinkingFabric's own. The generated stub's only embedded state is a minimal `{id, version, wraps}` subset of the source Capability Contract (not a network address or credential of its own), and its body only ever calls `thinkingfabric.runtime.execute()` — it carries no additional privilege beyond what running that same capability via `tf run` already grants. Treat generated code the same as any other code-generation output: review it before running it, especially before committing it to a repository or shipping it as part of another project — `tf compile` does not sign or verify the code it generates, only the capability it was generated from (if that capability's contract itself is signed).
+
 ## Security testing, specifically — asked directly, answered precisely
 
 - **Data exfiltration** — the least-privilege env-passthrough fix and the permission-enforcement gate above are real, tested mitigations. What they don't cover: network/filesystem sandboxing of a process once it's been allowed to run (no seccomp/network-namespace/filesystem-jail — resource-limit sandboxing above bounds memory/CPU, not network/filesystem access) — an explicitly-permitted process can still misuse that access.

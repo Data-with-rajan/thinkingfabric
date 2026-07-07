@@ -19,8 +19,11 @@ from thinkingfabric import capability_graph
 from thinkingfabric import execution_contract as execution_contract_lib
 from thinkingfabric import history, planner, registry, runtime, signing
 from thinkingfabric import bom as bom_lib
+from thinkingfabric import compiler as compiler_lib
 from thinkingfabric import eval as eval_lib
 from thinkingfabric import llm_planner
+from thinkingfabric import passport as passport_lib
+from thinkingfabric import reproducibility as reproducibility_lib
 from thinkingfabric import semantic_search as semantic_search_lib
 from thinkingfabric import swarm as swarm_lib
 from thinkingfabric import verification
@@ -1005,6 +1008,189 @@ def eval_run(
 
     if report.passed < report.total:
         raise SystemExit(1)
+
+
+@main.command(name="compile")
+@click.argument("capability_id")
+@click.option("--target", required=True, type=click.Choice(compiler_lib.SUPPORTED_TARGETS), help="Target framework to generate code for.")
+@click.option("--version", default=None, help="Defaults to the latest published version.")
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--out", type=click.Path(path_type=Path), default=None, help="Write generated code to this file instead of printing it.")
+def compile_cmd(capability_id: str, target: str, version: str | None, registry_dir: Path, out: Path | None) -> None:
+    """Generate real, working --target framework code wrapping a published
+    capability. One direction (contract -> code), one capability at a time —
+    not a full multi-tool agent-graph translator (see compiler.py)."""
+    contract = registry.get(capability_id, version, registry_dir)
+    if contract is None:
+        err_console.print(f"[red]no published capability[/red] '{escape(capability_id)}'{f'@{escape(version)}' if version else ''} in {escape(str(registry_dir))}")
+        raise SystemExit(1)
+
+    try:
+        code = compiler_lib.compile_capability(contract, target)
+    except compiler_lib.CompilerError as e:
+        err_console.print(f"[bold red]compile failed[/bold red]: {escape(str(e))}")
+        raise SystemExit(1)
+
+    if out:
+        out.write_text(code, encoding="utf-8")
+        console.print(f"[green]wrote[/green] {escape(str(out))}")
+    else:
+        # click.echo, not console.print: Rich's Console word-wraps printed
+        # text to the terminal width, which would insert real newlines into
+        # piped/redirected code output and silently corrupt it.
+        click.echo(code)
+
+
+@main.group(name="repro")
+def repro_group() -> None:
+    """Reproducibility Manifest commands — freeze exactly what one real capability call did, then replay it later to check whether the contract has drifted and the output still matches."""
+
+
+@repro_group.command(name="validate")
+@click.argument("path", type=click.Path(exists=True))
+def repro_validate(path: str) -> None:
+    """Validate a Reproducibility Manifest file against the schema."""
+    try:
+        manifest = reproducibility_lib.load_and_validate(path)
+    except reproducibility_lib.ReproducibilityError as e:
+        err_console.print(f"[red]INVALID[/red] {escape(path)}")
+        for msg in e.errors:
+            err_console.print(f"  - {escape(msg)}")
+        raise SystemExit(1)
+    console.print(f"[green]VALID[/green] {escape(path)} ({escape(manifest['manifest_id'])}@{escape(manifest['version'])})")
+
+
+@repro_group.command(name="inspect")
+@click.argument("path", type=click.Path(exists=True))
+def repro_inspect(path: str) -> None:
+    """Render a Reproducibility Manifest."""
+    manifest = reproducibility_lib.load_manifest_file(path)
+    reproducibility_lib.validate_schema(manifest)
+    console.print(reproducibility_lib.render(manifest))
+
+
+@repro_group.command(name="freeze")
+@click.argument("capability_id")
+@click.option("--arg", "arg_pairs", multiple=True, help="key=value input argument (repeatable).")
+@click.option("--version", default=None, help="Defaults to the latest published version.")
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--model", "model_identifier", default=None, help="Exact model identifier, if this call was originally routed via `tf ask` — pin the model, not a floating alias.")
+@click.option("--query", default=None, help="Original natural-language query, if this call was originally routed via `tf ask`.")
+@click.option("--description", default=None)
+@click.option("--manifest-id", default=None, help="Defaults to repro.<capability_id>.")
+@click.option("--sign-key", type=click.Path(exists=True, path_type=Path), default=None, help="Private key .pem — sign the manifest AND record a Tool Receipt for this execution (same key, same mechanism as `tf run --sign-receipt`).")
+@click.option("--out", type=click.Path(path_type=Path), required=True, help="Where to write the (possibly signed) manifest YAML.")
+def repro_freeze(
+    capability_id: str,
+    arg_pairs: tuple[str, ...],
+    version: str | None,
+    registry_dir: Path,
+    model_identifier: str | None,
+    query: str | None,
+    description: str | None,
+    manifest_id: str | None,
+    sign_key: Path | None,
+    out: Path,
+) -> None:
+    """Execute CAPABILITY_ID for real right now and freeze the result into a
+    signed Reproducibility Manifest: the exact capability@version, a hash of
+    its contract's current content, the exact arguments, and a hash of the
+    exact output — everything `tf repro replay` needs to check months later
+    whether this still reproduces."""
+    arguments = _parse_kv_args(arg_pairs)
+    private_key = signing.load_private_key(sign_key) if sign_key else None
+    try:
+        manifest, result = reproducibility_lib.freeze(
+            capability_id,
+            arguments,
+            registry_dir,
+            version=version,
+            manifest_id=manifest_id,
+            description=description,
+            model_identifier=model_identifier,
+            query=query,
+            record_receipt_key=private_key,
+        )
+    except reproducibility_lib.ReproducibilityError as e:
+        err_console.print("[bold red]freeze failed[/bold red]")
+        for msg in e.errors:
+            err_console.print(f"  - {escape(msg)}")
+        raise SystemExit(1)
+
+    if private_key:
+        manifest = signing.sign_contract(manifest, private_key)
+
+    out.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+    console.print(f"[bold green]frozen[/bold green] ({result.latency_ms:.0f}ms): {escape(str(result.output))}")
+    console.print(f"[green]wrote[/green] {escape(str(out))}")
+
+
+@repro_group.command(name="replay")
+@click.argument("path", type=click.Path(exists=True))
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--sign-key", type=click.Path(exists=True, path_type=Path), default=None, help="Private key .pem — record a Tool Receipt for this replay execution too.")
+@click.option("--json", "as_json", is_flag=True, help="Print the replay result as JSON.")
+def repro_replay(path: str, registry_dir: Path, sign_key: Path | None, as_json: bool) -> None:
+    """Re-execute a frozen Reproducibility Manifest for real and report
+    whether the pinned capability's contract has drifted since freezing and
+    whether the output hash still matches. Exits 1 if it isn't reproducible."""
+    manifest = reproducibility_lib.load_manifest_file(path)
+    reproducibility_lib.validate_schema(manifest)
+    private_key = signing.load_private_key(sign_key) if sign_key else None
+
+    try:
+        outcome = reproducibility_lib.replay(manifest, registry_dir, record_receipt_key=private_key)
+    except reproducibility_lib.ReproducibilityError as e:
+        err_console.print("[bold red]replay failed[/bold red]")
+        for msg in e.errors:
+            err_console.print(f"  - {escape(msg)}")
+        raise SystemExit(1)
+
+    if as_json:
+        console.print_json(outcome.to_json())
+        if not outcome.reproducible:
+            raise SystemExit(1)
+        return
+
+    console.print(f"result ({outcome.result.latency_ms:.0f}ms): {escape(str(outcome.result.output))}")
+    console.print(f"contract drift: {'[red]YES[/red]' if not outcome.contract_match else '[green]none[/green]'}")
+    console.print(f"output match:   {'[green]yes[/green]' if outcome.output_match else '[red]NO[/red]'}")
+    if outcome.reproducible:
+        console.print("[bold green]REPRODUCIBLE[/bold green]")
+    else:
+        console.print("[bold red]NOT REPRODUCIBLE[/bold red]")
+        raise SystemExit(1)
+
+
+@main.group(name="passport")
+def passport_group() -> None:
+    """Capability Passport commands — one aggregated view of everything ThinkingFabric already computes about a capability: identity, trust, evaluations, permissions, SBOM, Capability Graph position, and Tool Receipts."""
+
+
+@passport_group.command(name="show")
+@click.argument("capability_id")
+@click.option("--version", default=None, help="Defaults to the latest published version.")
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--registry-url", default=None, help="Look up against a remote tf registry-server instead of a local directory.")
+@click.option("--json", "as_json", is_flag=True, help="Print the passport as JSON.")
+def passport_show(capability_id: str, version: str | None, registry_dir: Path, registry_url: str | None, as_json: bool) -> None:
+    """Answer "can I trust this capability?" in one place: computed Trust
+    Score, real evaluations, permissions, SBOM, Capability Graph position
+    (dependencies/specializes/composes), and the Tool Receipt chain —
+    every value computed by an existing command, aggregated here so an
+    enterprise doesn't have to run five of them separately."""
+    backend = RemoteRegistry(registry_url) if registry_url else None
+    contract = backend.get(capability_id, version) if backend else registry.get(capability_id, version, registry_dir)
+    if contract is None:
+        err_console.print(f"[red]no published capability[/red] '{escape(capability_id)}'{f'@{escape(version)}' if version else ''} in {escape(registry_url or str(registry_dir))}")
+        raise SystemExit(1)
+
+    passport = passport_lib.build_passport(contract, registry_dir, registry_backend=backend)
+    if as_json:
+        console.print_json(json.dumps(passport, indent=2))
+        return
+    for table in passport_lib.render(passport):
+        console.print(table)
 
 
 if __name__ == "__main__":

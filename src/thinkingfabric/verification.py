@@ -42,11 +42,13 @@ from thinkingfabric.signing import public_key_from_b64, public_key_to_b64
 _RECEIPT_LOG_FILENAME = "_receipts.jsonl"
 
 
-def _content_hash(value: object) -> str:
+def content_hash(value: object) -> str:
     """A stable sha256 hex digest over a JSON-canonicalized value — used for
     both `inputs_hash` and `output_hash` so a receipt never has to embed the
     (potentially large, potentially sensitive) actual arguments/output, only
-    a fingerprint of them."""
+    a fingerprint of them. Public (not `_content_hash`) because
+    `reproducibility.py` reuses this exact hashing scheme for its
+    `output_hash` field, rather than duplicating it."""
     blob = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()
 
@@ -150,8 +152,8 @@ class SignedLogVerification:
         receipt = Receipt(
             capability_id=capability_id,
             version=version,
-            inputs_hash=_content_hash(arguments),
-            output_hash=_content_hash(output),
+            inputs_hash=content_hash(arguments),
+            output_hash=content_hash(output),
             latency_ms=latency_ms,
             timestamp=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             prev_receipt_hash=prev_hash,

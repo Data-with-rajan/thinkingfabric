@@ -35,11 +35,17 @@ sandbox = ["psutil>=6.0", "pywin32>=306; sys_platform == 'win32'"]
 # checking the actual footprint (fastembed + its default model is ~230MB
 # total; sentence-transformers pulls in PyTorch, multi-gigabyte).
 semantic = ["fastembed>=0.7"]
+# `tf compile --target langchain`: only needed to run the real
+# import+invocation test proving a generated tool stub actually works
+# against a real LangChain @tool decorator — code generation itself
+# (compiler.py) has no import-time dependency on langchain_core at all.
+compiler = ["langchain-core>=0.3"]
 dev = [
     "pytest>=8.0", "psutil>=6.0", "ruff>=0.11", "bandit>=1.8",
     "mcp-server-time>=2025.1", "mcp-server-fetch>=2025.1", "mcp-server-git>=2025.1",
     "a2a-sdk[http-server]>=1.0", "uvicorn>=0.30",
     "pywin32>=306; sys_platform == 'win32'",
+    "langchain-core>=0.3",
     "fastembed>=0.7",
 ]
 
@@ -68,7 +74,8 @@ testpaths = ["tests"]
 # include real A2A adapter tests (needs a2a-sdk/uvicorn, slow subprocess startup): pytest -m a2a
 # include real semantic search tests (needs the 'semantic' extra, downloads a small model on first run): pytest -m semantic
 # include real LLM-routing tests (needs a real OPENROUTER_API_KEY env var): pytest -m llm
-addopts = "-m 'not network and not stress and not security and not a2a and not semantic and not llm'"
+# include real compiler-target tests (needs the 'compiler' extra):        pytest -m compiler
+addopts = "-m 'not network and not stress and not security and not a2a and not semantic and not llm and not compiler'"
 markers = [
     "network: test requires real outbound internet access",
     "stress: heavier scale/concurrency/adversarial-input test, run explicitly",
@@ -76,4 +83,5 @@ markers = [
     "a2a: real A2A adapter test against a local fixture agent, run explicitly (needs a2a-sdk/uvicorn)",
     "semantic: real embedding-based search test, run explicitly (needs the 'semantic' extra, downloads a small model on first run)",
     "llm: real LLM-routing test against OpenRouter, run explicitly (needs a real OPENROUTER_API_KEY env var; uses free-tier models, no extra dependency)",
+    "compiler: real import+invocation test of a `tf compile` generated tool stub against its target framework, run explicitly (needs the 'compiler' extra)",
 ]

@@ -40,6 +40,8 @@ jobs:
         run: pytest -m stress -v
       - name: security suite (env allowlist, timeout+cleanup, no shell, no unsafe YAML, ReDoS)
         run: pytest -m security -v
+      - name: compiler suite (real import+invocation of a tf compile generated tool stub)
+        run: pytest -m compiler -v
 
   test-network:
     runs-on: ubuntu-latest

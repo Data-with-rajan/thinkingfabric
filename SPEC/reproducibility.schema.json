@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thinkingfabric.dev/schemas/reproducibility.schema.json",
+  "title": "ThinkingFabric Reproducibility Manifest",
+  "description": "A signed, frozen record of exactly what one capability call did, pinning everything a re-run 6 months later needs to reproduce it: the exact capability@version, its contract content at the moment of freezing (so a later contract edit is detectable as drift), the exact arguments used, the exact output hash produced, and — if this call was routed through `tf ask` — the exact model identifier and query, since a re-run through the same alias months later can silently hit a different underlying model. `tf repro freeze` produces one of these from a real execution; `tf repro replay` re-executes against it and reports whether the result still matches.",
+  "type": "object",
+  "required": ["manifest_id", "version", "capability_id", "capability_version", "contract_hash", "arguments", "output_hash", "frozen_at"],
+  "properties": {
+    "manifest_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)*$",
+      "description": "Globally unique, hierarchical id for this manifest, e.g. repro.morning-briefing.run-42"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Semantic version of this manifest, e.g. 1.0.0"
+    },
+    "description": {
+      "type": "string",
+      "description": "One human-readable sentence describing what this frozen run was for"
+    },
+    "capability_id": {
+      "type": "string",
+      "description": "The exact, already-published capability id this manifest freezes, e.g. time.convert"
+    },
+    "capability_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "The exact capability version resolved at freeze time — pinned, not left to resolve to 'latest' at replay time, since the whole point is reproducing THIS version's behavior even if a newer one has since been published."
+    },
+    "contract_hash": {
+      "type": "string",
+      "description": "sha256 hex digest of the Capability Contract's canonical bytes (same canonicalization signing.py already uses) at the moment this manifest was frozen. `tf repro replay` recomputes this against the CURRENT contract in the registry and reports contract drift if it differs — the contract itself changed since this manifest was frozen, independent of whether the output still matches."
+    },
+    "arguments": {
+      "type": "object",
+      "description": "The exact input arguments this call used — replayed verbatim, not re-derived."
+    },
+    "output_hash": {
+      "type": "string",
+      "description": "sha256 hex digest of the actual output produced when this manifest was frozen. `tf repro replay` recomputes this from a fresh execution's output and reports whether it still matches."
+    },
+    "model": {
+      "type": "object",
+      "description": "Only present if this call was originally routed through `tf ask`'s LLM router rather than a direct capability_id + arguments. Pins the exact model identifier (never an alias, which can silently repoint to a different underlying model over time) and the natural-language query that produced this manifest's capability_id/arguments, so a divergence in routing itself — not just execution — is distinguishable at replay time.",
+      "properties": {
+        "identifier": {
+          "type": "string",
+          "description": "The exact model identifier used to route this query, e.g. 'openai/gpt-4o-mini', not a floating alias."
+        },
+        "query": {
+          "type": "string",
+          "description": "The original natural-language query passed to tf ask."
+        },
+        "query_hash": {
+          "type": "string",
+          "description": "sha256 hex digest of `query`, for cheap equality checks without re-embedding the full text everywhere this manifest is referenced."
+        }
+      },
+      "additionalProperties": false
+    },
+    "frozen_at": {
+      "type": "string",
+      "description": "UTC timestamp this manifest was created, ISO 8601 (e.g. 2026-07-07T12:00:00Z)."
+    },
+    "signature": {
+      "type": "object",
+      "description": "Ed25519 signature block — the exact same shape signing.py already produces for Capability Contracts, reused unmodified (sign_contract/verify_contract operate on any dict with a `signature` field)."
+    }
+  },
+  "additionalProperties": false
+}

@@ -22,7 +22,8 @@ thinkingfabric/
 │   ├── behavior.schema.json
 │   ├── execution.schema.json
 │   ├── swarm.schema.json
-│   └── eval.schema.json
+│   ├── eval.schema.json
+│   └── reproducibility.schema.json
 ├── EXAMPLES/
 │   ├── github-search-code.capability.yaml
 │   ├── time-convert.capability.yaml
@@ -57,9 +58,12 @@ thinkingfabric/
 │   ├── verification.py            # Tool Receipts: signed, chained per-call attestations (VerificationBackend Protocol)
 │   ├── bom.py                     # AI-BOM: generated, signable CycloneDX-shaped Bill of Materials for a Capability Contract
 │   ├── eval.py                    # Eval Suite: real evaluation engineering — measured capability correctness + tf ask routing accuracy
-│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/ask/benchmark/keygen/sign/verify/behavior/execution/swarm/graph/registry-server/receipts/bom/eval)
+│   ├── passport.py                # Capability Passport: aggregates trust/bom/graph/receipts/history into one report — no new computation
+│   ├── reproducibility.py         # Reproducibility Manifest: freeze a real call, replay it later, detect contract/output drift
+│   ├── compiler.py                # Capability Compiler: generates a working LangChain tool stub from a Capability Contract
+│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/ask/benchmark/keygen/sign/verify/behavior/execution/swarm/graph/registry-server/receipts/bom/eval/passport/repro/compile)
 │   ├── _yaml.py                   # fast + verified-safe YAML loading
-│   └── schemas/{capability,behavior,execution,swarm,eval}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
+│   └── schemas/{capability,behavior,execution,swarm,eval,reproducibility}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
 ├── tests/                         # pytest, zero mocked MCP/A2A calls
 │   ├── test_security.py           # env allowlist, timeout+cleanup, no shell, no unsafe YAML, ReDoS
 │   ├── test_signing.py            # real sign/verify/tamper-detection round trips
@@ -73,6 +77,9 @@ thinkingfabric/
 │   ├── test_capability_graph.py   # real dependency resolution/cycle detection + Planner rejection enforcement
 │   ├── test_semantic_search.py    # cosine-similarity/ranking unit tests + real embedding tests (marker: semantic)
 │   ├── test_a2a.py                # real A2A adapter tests (marker: a2a)
+│   ├── test_passport.py           # Capability Passport aggregation over real trust/bom/graph/receipts/history
+│   ├── test_reproducibility.py    # real freeze/replay round trips against time.convert, contract/output drift detection
+│   ├── test_compiler.py           # generated LangChain stub syntax + a real import-and-invocation test (marker: compiler)
 │   └── fixtures/reverse_text_agent.py   # minimal real A2A agent (official a2a-sdk), test-only
 ```
 
@@ -126,6 +133,11 @@ The Planner and Runtime are what the other three ultimately reach: a Capability 
 - `bom diff <bom-file> <capability_id>` — compare a previously-generated/signed BOM against a freshly-regenerated one, catching real drift since it was created (exits 1 if anything changed, so it's usable as a CI-style check)
 - `eval validate <eval-suite.yaml>` — schema check for an Eval Suite (`kind: capability` or `kind: ask`)
 - `eval run <eval-suite.yaml>` — run it for real: `kind: capability` executes each case against the target capability and checks the output; `kind: ask` routes each case's query through `tf ask`'s real LLM router and checks what it chose. Exits 1 if any case fails. `--update-contract <capability.yaml>` (kind: capability only) writes the genuinely measured pass rate into that contract's own `quality.benchmarks`
+- `passport show <capability_id>` — one aggregated report: computed Trust Score, real evaluations, permissions, SBOM, Capability Graph position (dependencies/specializes/composes), and the Tool Receipt chain — every value computed by an existing command, nothing new
+- `repro freeze <capability_id> --arg k=v ... --out manifest.yaml` — execute a capability for real right now and sign a Reproducibility Manifest pinning its contract's content hash, the exact arguments, and the exact output hash (`--model`/`--query` if this call was originally routed via `tf ask`, so the exact model identifier is pinned too, not a floating alias)
+- `repro replay <manifest.yaml>` — re-execute against a frozen manifest and report whether the contract has drifted since freezing and whether the output hash still matches; exits 1 if not reproducible
+- `repro validate` / `repro inspect` — schema check / render a Reproducibility Manifest
+- `compile <capability_id> --target langchain` — generate a working LangChain `@tool` stub wrapping the published capability (calls back into `runtime.execute()`, not a reimplementation); `--out` to write to a file
 
 ## Full command walkthrough
 
@@ -222,6 +234,28 @@ tf eval run EXAMPLES/time-convert.eval.yaml --registry-dir ~/.thinkingfabric/reg
 # kind: ask measures tf ask's real routing accuracy across labeled queries
 # instead of a handful of manually-run examples (needs OPENROUTER_API_KEY)
 tf eval run EXAMPLES/ask-routing.eval.yaml --registry-dir ~/.thinkingfabric/registry --model openai/gpt-oss-20b:free
+
+# tf passport show aggregates trust/evaluations/permissions/SBOM/graph
+# position/receipts into one report — everything below it is computed by
+# a command you've already seen above, just gathered in one place
+tf passport show time.convert --registry-dir ~/.thinkingfabric/registry
+
+# tf repro freeze executes for real right now and signs a manifest pinning
+# the exact capability@version, the contract's own content hash, the exact
+# arguments, and the exact output hash. tf repro replay re-executes against
+# it later and reports whether the contract has drifted and whether the
+# output still matches — try editing time-convert.capability.yaml's
+# `purpose` field after freezing and replaying again to see contract drift
+# get flagged even though the wrapped tool's actual behavior hasn't changed
+tf repro freeze time.convert --arg source_timezone=UTC --arg time=09:00 --arg target_timezone=UTC --registry-dir ~/.thinkingfabric/registry --out /tmp/manifest.yaml
+tf repro replay /tmp/manifest.yaml --registry-dir ~/.thinkingfabric/registry
+
+# tf compile generates a real, working LangChain tool stub from a published
+# capability — the generated function calls back into runtime.execute(),
+# it doesn't reimplement the MCP protocol handling (needs: pip install
+# thinkingfabric[compiler], or just langchain-core, to actually import and
+# call the generated stub — generating the code itself needs nothing extra)
+tf compile time.convert --target langchain --registry-dir ~/.thinkingfabric/registry --out /tmp/time_convert_tool.py
 ```
 
 ## Development environment

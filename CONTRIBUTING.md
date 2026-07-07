@@ -20,6 +20,7 @@ pytest -m network       # tests needing real outbound internet (mcp-server-fetch
 pytest -m a2a           # real A2A adapter tests (needs a2a-sdk/uvicorn, starts a real local test agent)
 pytest -m semantic      # real embedding-based search tests (needs the 'semantic' extra, downloads a small model on first run)
 pytest -m llm           # real LLM-routing tests against OpenRouter (needs a real OPENROUTER_API_KEY env var, no extra dependency)
+pytest -m compiler      # real import+invocation test of a `tf compile` generated tool stub (needs the 'compiler' extra)
 ```
 
 The default `pytest` run excludes `network`/`stress`/`security`/`a2a`/`semantic`/`llm` (see `pyproject.toml`'s `addopts`) so a quick local run stays fast; all together are what CI actually runs. Zero mocked MCP/A2A calls anywhere in the suite — every test that touches a protocol adapter talks to a real server or a real minimal test agent (the `llm` tests are the one place a Protocol test double is used, and only to test `translate_query()`'s own validation logic against outputs a real model can't be made to reliably produce on demand — see `tests/test_llm_planner.py::_FakeProvider`'s docstring).
