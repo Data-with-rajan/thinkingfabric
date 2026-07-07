@@ -475,6 +475,79 @@ def test_graph_show_unknown_capability_fails_cleanly(registry_dir):
     assert result.exit_code == 1
 
 
+def test_graph_show_renders_specializes_and_composes_sections(registry_dir):
+    import yaml
+
+    from thinkingfabric import registry as registry_module
+
+    src_dir = registry_dir.parent / "sources"
+    src_dir.mkdir(exist_ok=True)
+
+    general = src_dir / "general.yaml"
+    general.write_text(
+        yaml.safe_dump(
+            {
+                "id": "general.tool",
+                "version": "1.0.0",
+                "publisher": "p",
+                "purpose": "x",
+                "capabilities": ["general.tool"],
+                "inputs": {"type": "object"},
+                "outputs": {"type": "object"},
+            }
+        )
+    )
+    registry_module.publish(general, registry_dir)
+
+    member = src_dir / "member.yaml"
+    member.write_text(
+        yaml.safe_dump(
+            {
+                "id": "member.tool",
+                "version": "1.0.0",
+                "publisher": "p",
+                "purpose": "x",
+                "capabilities": ["member.tool"],
+                "inputs": {"type": "object"},
+                "outputs": {"type": "object"},
+            }
+        )
+    )
+    registry_module.publish(member, registry_dir)
+
+    specific = src_dir / "specific.yaml"
+    specific.write_text(
+        yaml.safe_dump(
+            {
+                "id": "specific.tool",
+                "version": "1.0.0",
+                "publisher": "p",
+                "purpose": "x",
+                "capabilities": ["specific.tool"],
+                "inputs": {"type": "object"},
+                "outputs": {"type": "object"},
+                "specializes": "general.tool",
+                "composes": ["member.tool", "nothing.published"],
+            }
+        )
+    )
+    registry_module.publish(specific, registry_dir)
+
+    result = _run(["graph", "show", "specific.tool", "--registry-dir", str(registry_dir)])
+    assert result.exit_code == 0
+    assert "Composes" in result.output
+    assert "member.tool" in result.output
+    assert "nothing.published" in result.output
+    assert "MISSING" in result.output
+    assert "Specializes" in result.output
+    assert "general.tool" in result.output
+
+    reverse_result = _run(["graph", "show", "general.tool", "--registry-dir", str(registry_dir)])
+    assert reverse_result.exit_code == 0
+    assert "Specialized by" in reverse_result.output
+    assert "specific.tool" in reverse_result.output
+
+
 def test_benchmark_reports_measured_vs_declared(populated_registry):
     result = _run([
         "benchmark", "time.convert",

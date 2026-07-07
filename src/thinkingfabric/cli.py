@@ -732,38 +732,59 @@ def graph_group() -> None:
 @click.argument("capability_id")
 @click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
 def graph_show(capability_id: str, registry_dir: Path) -> None:
-    """Render CAPABILITY_ID's real dependency tree — declared dependencies
-    that don't resolve to anything published are marked missing, the same
-    check the Planner now enforces before selecting a candidate."""
+    """Render CAPABILITY_ID's real relationship graph: `dependencies`
+    (ENFORCED at Planner selection time — an unresolved one is also a real
+    rejection reason, not just a warning here), `specializes`, and
+    `composes` (both descriptive/taxonomic, not enforced — see
+    capability_graph.py's module docstring for why). All three are rendered
+    the same way: a real tree over what's actually published, with an
+    unresolved target flagged rather than silently followed."""
     from rich.tree import Tree
 
     all_contracts = registry.list_all(registry_dir)
     by_id = {c["id"]: c for c in all_contracts}
-    graph = capability_graph.build_dependency_graph(all_contracts)
-    cycles = capability_graph.detect_cycles(graph)
 
     if capability_id not in by_id:
         err_console.print(f"[red]no published capability[/red] '{escape(capability_id)}' in {escape(str(registry_dir))}")
         raise SystemExit(1)
 
-    def _add_children(tree: "Tree", node_id: str, ancestors: frozenset[str]) -> None:
-        for dep_id in graph.get(node_id, []):
-            if dep_id in ancestors:
-                tree.add(f"[red]{escape(dep_id)} (cycle — stopping here)[/red]")
-            elif not registry.search(dep_id, registry_dir):
-                tree.add(f"[red]{escape(dep_id)} (MISSING — not published)[/red]")
-            else:
-                branch = tree.add(escape(dep_id))
-                _add_children(branch, dep_id, ancestors | {node_id})
+    def _render_tree(title: str, graph: dict[str, list[str]]) -> None:
+        cycles = capability_graph.detect_cycles(graph)
 
-    root = Tree(escape(capability_id))
-    _add_children(root, capability_id, frozenset())
-    console.print(root)
+        def _add_children(tree: "Tree", node_id: str, ancestors: frozenset[str]) -> None:
+            for member_id in graph.get(node_id, []):
+                if member_id in ancestors:
+                    tree.add(f"[red]{escape(member_id)} (cycle — stopping here)[/red]")
+                elif not registry.search(member_id, registry_dir):
+                    tree.add(f"[red]{escape(member_id)} (MISSING — not published)[/red]")
+                else:
+                    branch = tree.add(escape(member_id))
+                    _add_children(branch, member_id, ancestors | {node_id})
 
-    if cycles:
-        console.print("[red]cycles detected in the published registry:[/red]")
-        for cycle in cycles:
-            console.print(f"  {' -> '.join(escape(c) for c in cycle)}")
+        console.print(f"[bold]{escape(title)}[/bold]")
+        root = Tree(escape(capability_id))
+        _add_children(root, capability_id, frozenset())
+        console.print(root)
+        if cycles:
+            console.print("[red]cycles detected in the published registry:[/red]")
+            for cycle in cycles:
+                console.print(f"  {' -> '.join(escape(c) for c in cycle)}")
+
+    _render_tree("Dependencies [enforced: Planner rejects an unresolved one]", capability_graph.build_dependency_graph(all_contracts))
+
+    console.print()
+    _render_tree("Composes [descriptive, not enforced]", capability_graph.build_composes_graph(all_contracts))
+
+    console.print()
+    specializes_graph = capability_graph.build_specializes_graph(all_contracts)
+    if specializes_graph.get(capability_id):
+        _render_tree("Specializes [descriptive, not enforced]", specializes_graph)
+    else:
+        console.print("[bold]Specializes [descriptive, not enforced][/bold]")
+        console.print(f"  {escape(capability_id)} does not declare a specializes target")
+
+    specialized_by = capability_graph.list_specializations(capability_id, all_contracts)
+    console.print(f"[bold]Specialized by[/bold] {len(specialized_by)} capability(ies): {', '.join(escape(c) for c in specialized_by) or '—'}")
 
 
 def _resolve_receipt_target(capability_id: str, version: str | None, registry_dir: Path) -> str:

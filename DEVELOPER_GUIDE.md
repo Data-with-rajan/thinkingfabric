@@ -117,7 +117,7 @@ The Planner and Runtime are what the other three ultimately reach: a Capability 
 - `execution validate` / `execution inspect` / `execution run` — Execution Contract operations (see WHITEPAPER.md's "Execution Contract" section)
 - `swarm validate` / `swarm inspect` / `swarm run` — Swarm Contract operations: a fixed multi-agent pipeline with real output-to-input handoff (see WHITEPAPER.md's "Swarm Contract" section)
 - `registry-server start` — run a real HTTP registry server (`--registry-dir`/`--host`/`--port`); `publish`/`search`/`plan`/`run` all accept `--registry-url` instead of `--registry-dir` to talk to one
-- `graph show <capability_id>` — render the real dependency tree (missing dependencies and cycles both flagged); the Planner now rejects any candidate whose declared `dependencies` don't resolve in the registry
+- `graph show <capability_id>` — render the real relationship graph: `dependencies` (missing entries and cycles both flagged; the Planner rejects any candidate whose declared `dependencies` don't resolve in the registry), plus `composes` and `specializes` (also real and walkable, but descriptive/taxonomic — not a Planner rejection reason, see `capability_graph.py`'s module docstring) and a reverse "specialized by" lookup
 - `search --semantic "<natural language query>"` — real embedding-based similarity ranking instead of dot-hierarchy prefix matching; needs the `semantic` extra (`pip install thinkingfabric[semantic]`)
 - `ask "<natural language query>"` — real LLM call (OpenRouter) translates free text into a `capability_id` + `arguments`, verified against the registry and that capability's own `inputs` schema before it's ever handed to `planner.plan()`; needs `OPENROUTER_API_KEY` in the environment, no extra dependency (`--model` to override the free-tier default, `--dry-run` to see the translation without executing)
 - `run ... --sign-receipt <key.pem>` — after executing, record a signed Tool Receipt attesting this call's inputs/output/latency, chained to any earlier receipts for this capability@version
@@ -168,9 +168,10 @@ tf publish EXAMPLES/github-search-code.capability.yaml --registry-dir ~/.thinkin
 tf swarm validate EXAMPLES/time-relay.swarm.yaml --registry-dir ~/.thinkingfabric/registry
 tf swarm run EXAMPLES/time-relay.swarm.yaml --registry-dir ~/.thinkingfabric/registry
 
-# tf graph show renders the real dependency tree; every EXAMPLES/ contract
-# declares dependencies: [], so this shows a leaf node — publish a contract
-# with a real `dependencies` entry to see a missing/resolved dependency flagged
+# tf graph show renders dependencies, composes, and specializes; every
+# EXAMPLES/ contract declares none of them, so this shows leaf nodes for all
+# three sections — publish a contract with a real dependencies/composes/
+# specializes entry to see the relationship (and any missing target) rendered
 tf graph show time.convert --registry-dir ~/.thinkingfabric/registry
 
 # real semantic search (needs: pip install thinkingfabric[semantic]) — ranks

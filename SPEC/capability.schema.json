@@ -99,7 +99,16 @@
     "dependencies": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Other capability ids this asset depends on"
+      "description": "Other capability ids this asset depends on — a real runtime need, ENFORCED at Planner selection time (see capability_graph.py's missing_dependencies): a candidate whose declared dependencies don't resolve in the registry is rejected."
+    },
+    "specializes": {
+      "type": "string",
+      "description": "Capability id this asset is a more specific version of — a real, walkable relationship (see capability_graph.py's build_specializes_graph/list_specializations), descriptive/taxonomic rather than a runtime need like `dependencies`: this capability isn't expected to fail if the one it specializes is unpublished, so this is not a Planner rejection reason — `tf graph show` flags an unresolved target so a stale reference doesn't go unnoticed, without blocking selection."
+    },
+    "composes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Capability ids this asset is built by combining — a real, walkable relationship (see capability_graph.py's build_composes_graph), also descriptive rather than enforced: ThinkingFabric has no way to verify a wrapped server genuinely invokes exactly these internally, unlike `dependencies`' clearer runtime-need semantics."
     },
     "model_dependency": {
       "type": "object",
