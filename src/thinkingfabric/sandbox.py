@@ -187,7 +187,20 @@ async def watch_memory_macos(pid: int, max_memory_mb: int, poll_interval_s: floa
 
     A tight but not zero poll interval (default 50ms): frequent enough to
     catch a fast allocation spike before it does much damage, without
-    spinning the CPU pointlessly for a check this cheap."""
+    spinning the CPU pointlessly for a check this cheap.
+
+    A real bug found via CI, not assumed: a process that exits quickly
+    becomes a zombie until something reaps it (its parent calling
+    `wait()`/`waitpid()`) — and on Linux, `psutil.Process.is_running()`
+    still reports True for a zombie, since it only checks that the PID
+    entry still exists in the process table, not whether the process has
+    actually finished. If nothing else reaps the child while this loop is
+    still running (a real ordering issue when the caller reaps it only
+    *after* this function returns), the loop would wait forever for
+    `is_running()` to become False, which it never would. Checking for
+    `psutil.STATUS_ZOMBIE` explicitly closes that gap — a zombie means the
+    process is done in every sense that matters here, independent of
+    whether anyone has reaped it yet."""
     import psutil
 
     limit_bytes = max_memory_mb * 1024 * 1024
@@ -198,7 +211,7 @@ async def watch_memory_macos(pid: int, max_memory_mb: int, poll_interval_s: floa
 
     while True:
         try:
-            if not process.is_running():
+            if not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
                 return False
             if process.memory_info().rss > limit_bytes:
                 process.kill()

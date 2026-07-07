@@ -123,15 +123,18 @@ def test_posix_cpu_limit_actually_kills_a_cpu_spinning_process():
     assert elapsed < 10  # generous upper bound; real kill happens within ~1-2s of the 1s budget
 
 
-# A real hang was found via CI, not assumed: bytearray(N)'s zero-initialized
-# pages can stay lazy/copy-on-write on Linux's glibc allocator, so RSS doesn't
-# necessarily rise just from allocating — it only rises once pages are
-# genuinely touched. Writing a byte into every page forces real residency on
-# every platform, and asyncio.wait_for's timeout means a genuine platform
-# quirk fails this test cleanly and fast instead of hanging the whole suite
-# forever, the same bug class every other "kill a hungry process" test here
-# already guarded against with subprocess.run(..., timeout=15) — this one
-# is the sole exception that had no bound at all until this fix.
+# A real hang was found via CI, not assumed, on both watch_memory_macos
+# tests below — neither had a bound on how long it could wait, unlike
+# every other "kill a hungry process" test here (which all use
+# subprocess.run(..., timeout=15)). Wrapping the watchdog call in
+# asyncio.wait_for(..., timeout=15) means a genuine platform quirk now
+# fails cleanly and fast instead of hanging the whole suite forever — which
+# is exactly what let the ACTUAL root cause surface immediately: a zombie-
+# process detection gap in sandbox.watch_memory_macos() itself, fixed there
+# (see its docstring), not a memory-allocation issue in this test's payload.
+# Writing a byte into every page here is kept anyway as cheap, real
+# insurance that RSS genuinely reflects the allocation regardless of
+# platform/allocator, even though it wasn't the actual cause of the hang.
 _ALLOCATE_AND_TOUCH_300MB = (
     "import time; time.sleep(0.3); "
     "x = bytearray(300 * 1024 * 1024); "
