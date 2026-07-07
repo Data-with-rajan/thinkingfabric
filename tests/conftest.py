@@ -12,6 +12,8 @@ TIME_CONVERT_RUN_EXECUTION_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-convert-run.
 GIT_STATUS_EXAMPLE = REPO_ROOT / "EXAMPLES" / "git-status.capability.yaml"
 GIT_LOG_EXAMPLE = REPO_ROOT / "EXAMPLES" / "git-log.capability.yaml"
 TIME_RELAY_SWARM_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-relay.swarm.yaml"
+TIME_CONVERT_EVAL_EXAMPLE = REPO_ROOT / "EXAMPLES" / "time-convert.eval.yaml"
+ASK_ROUTING_EVAL_EXAMPLE = REPO_ROOT / "EXAMPLES" / "ask-routing.eval.yaml"
 
 
 @pytest.fixture
@@ -92,6 +94,20 @@ def time_relay_swarm_path() -> Path:
     first step's real output — matches what `populated_registry` publishes
     (both agents' Behavior Contract allows time.convert)."""
     return TIME_RELAY_SWARM_EXAMPLE
+
+
+@pytest.fixture
+def time_convert_eval_path() -> Path:
+    """kind: capability — real correctness checks for time.convert, matches
+    what `populated_registry` publishes."""
+    return TIME_CONVERT_EVAL_EXAMPLE
+
+
+@pytest.fixture
+def ask_routing_eval_path() -> Path:
+    """kind: ask — real routing-accuracy checks across time.convert and
+    github.search.code, matches what `populated_registry` publishes."""
+    return ASK_ROUTING_EVAL_EXAMPLE
 
 
 @pytest.fixture

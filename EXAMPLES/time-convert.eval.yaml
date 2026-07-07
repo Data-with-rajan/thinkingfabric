@@ -1,0 +1,63 @@
+# Worked example of a kind: capability Eval Suite: real evaluation
+# engineering against time.convert, closing the gap that
+# capability.schema.json's quality.benchmarks field has existed since
+# Phase 1 with nothing ever generating a genuinely measured score for it.
+#
+# Run for real (after `tf publish EXAMPLES/time-convert.capability.yaml`):
+#   tf eval run EXAMPLES/time-convert.eval.yaml --update-contract EXAMPLES/time-convert.capability.yaml
+#
+# --update-contract writes the real measured pass rate into
+# time-convert.capability.yaml's quality.benchmarks — a genuine input to
+# trust.compute_trust()'s 25%-weighted benchmark component, not a number
+# someone typed in.
+#
+# Validate against: ../SPEC/eval.schema.json
+
+eval_id: time.convert.correctness.v1
+version: 1.0.0
+description: Real correctness checks for time.convert — each case executes for real and checks the actual conversion output.
+kind: capability
+
+target:
+  capability_id: time.convert
+
+cases:
+  - name: utc_to_kolkata_is_5h30m_ahead
+    arguments:
+      source_timezone: UTC
+      time: "09:00"
+      target_timezone: Asia/Kolkata
+    expect_output_schema:
+      type: object
+      required: [source, target, time_difference]
+      properties:
+        time_difference:
+          const: "+5.5h"
+
+  - name: same_timezone_has_zero_difference
+    arguments:
+      source_timezone: UTC
+      time: "12:00"
+      target_timezone: UTC
+    expect_output_schema:
+      type: object
+      required: [time_difference]
+      properties:
+        time_difference:
+          const: "+0.0h"
+
+  - name: response_shape_has_source_and_target_timezone_fields
+    arguments:
+      source_timezone: America/New_York
+      time: "08:00"
+      target_timezone: Europe/London
+    expect_output_schema:
+      type: object
+      required: [source, target]
+      properties:
+        source:
+          type: object
+          required: [timezone]
+        target:
+          type: object
+          required: [timezone]

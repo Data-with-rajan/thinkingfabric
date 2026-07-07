@@ -21,7 +21,8 @@ thinkingfabric/
 │   ├── capability.schema.json
 │   ├── behavior.schema.json
 │   ├── execution.schema.json
-│   └── swarm.schema.json
+│   ├── swarm.schema.json
+│   └── eval.schema.json
 ├── EXAMPLES/
 │   ├── github-search-code.capability.yaml
 │   ├── time-convert.capability.yaml
@@ -31,7 +32,9 @@ thinkingfabric/
 │   ├── research-agent.behavior.yaml
 │   ├── research-agent-delegate.behavior.yaml
 │   ├── time-convert-run.execution.yaml
-│   └── time-relay.swarm.yaml
+│   ├── time-relay.swarm.yaml
+│   ├── time-convert.eval.yaml
+│   └── ask-routing.eval.yaml
 ├── src/thinkingfabric/            # the reference implementation (pip installable, `tf` CLI)
 │   ├── schema.py                  # load + validate contracts against the bundled schema
 │   ├── contract.py                # load contract files
@@ -53,9 +56,10 @@ thinkingfabric/
 │   ├── llm_planner.py             # NL-to-plan routing: real OpenRouter LLM call, verified against registry + inputs schema before executing
 │   ├── verification.py            # Tool Receipts: signed, chained per-call attestations (VerificationBackend Protocol)
 │   ├── bom.py                     # AI-BOM: generated, signable CycloneDX-shaped Bill of Materials for a Capability Contract
-│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/ask/benchmark/keygen/sign/verify/behavior/execution/swarm/graph/registry-server/receipts/bom)
+│   ├── eval.py                    # Eval Suite: real evaluation engineering — measured capability correctness + tf ask routing accuracy
+│   ├── cli.py                     # the `tf` command (validate/inspect/publish/list/search/plan/run/ask/benchmark/keygen/sign/verify/behavior/execution/swarm/graph/registry-server/receipts/bom/eval)
 │   ├── _yaml.py                   # fast + verified-safe YAML loading
-│   └── schemas/{capability,behavior,execution,swarm}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
+│   └── schemas/{capability,behavior,execution,swarm,eval}.schema.json   # bundled copies of SPEC/, kept in sync (tested)
 ├── tests/                         # pytest, zero mocked MCP/A2A calls
 │   ├── test_security.py           # env allowlist, timeout+cleanup, no shell, no unsafe YAML, ReDoS
 │   ├── test_signing.py            # real sign/verify/tamper-detection round trips
@@ -120,6 +124,8 @@ The Planner and Runtime are what the other three ultimately reach: a Capability 
 - `receipts chain <capability_id>` / `receipts verify <capability_id>` — list a capability's real receipt chain, or verify every signature and link in it is intact (tampering breaks verification, not just a warning)
 - `bom show <capability_id>` — render a generated, CycloneDX-shaped AI-BOM built from the contract's `wraps`/`dependencies`/`license`/`model_dependency`/`training_data_ref` fields (`--sign` to sign it, reusing `tf sign`'s same Ed25519 mechanism; `--out` to write to a file)
 - `bom diff <bom-file> <capability_id>` — compare a previously-generated/signed BOM against a freshly-regenerated one, catching real drift since it was created (exits 1 if anything changed, so it's usable as a CI-style check)
+- `eval validate <eval-suite.yaml>` — schema check for an Eval Suite (`kind: capability` or `kind: ask`)
+- `eval run <eval-suite.yaml>` — run it for real: `kind: capability` executes each case against the target capability and checks the output; `kind: ask` routes each case's query through `tf ask`'s real LLM router and checks what it chose. Exits 1 if any case fails. `--update-contract <capability.yaml>` (kind: capability only) writes the genuinely measured pass rate into that contract's own `quality.benchmarks`
 
 ## Full command walkthrough
 
@@ -201,6 +207,20 @@ tf bom show time.convert --registry-dir ~/.thinkingfabric/registry --sign ~/.thi
 # tf bom diff catches real drift: regenerates today's BOM and compares it
 # against a previously-generated one — exits 1 if the contract changed since
 tf bom diff /tmp/time-convert.bom.json time.convert --registry-dir ~/.thinkingfabric/registry
+
+# tf eval: real evaluation engineering. kind: capability executes each case
+# for real against time.convert and checks the output; --update-contract
+# writes the genuinely measured pass rate into quality.benchmarks, a real
+# 25%-weighted input to the computed Trust Score — copy the example first
+# so this doesn't overwrite the shipped file, then `tf inspect` the copy
+# before and after to see the computed score actually move
+cp EXAMPLES/time-convert.capability.yaml /tmp/time-convert-copy.capability.yaml
+tf eval validate EXAMPLES/time-convert.eval.yaml
+tf eval run EXAMPLES/time-convert.eval.yaml --registry-dir ~/.thinkingfabric/registry --update-contract /tmp/time-convert-copy.capability.yaml
+
+# kind: ask measures tf ask's real routing accuracy across labeled queries
+# instead of a handful of manually-run examples (needs OPENROUTER_API_KEY)
+tf eval run EXAMPLES/ask-routing.eval.yaml --registry-dir ~/.thinkingfabric/registry --model openai/gpt-oss-20b:free
 ```
 
 ## Development environment

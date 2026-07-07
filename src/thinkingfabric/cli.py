@@ -19,6 +19,7 @@ from thinkingfabric import capability_graph
 from thinkingfabric import execution_contract as execution_contract_lib
 from thinkingfabric import history, planner, registry, runtime, signing
 from thinkingfabric import bom as bom_lib
+from thinkingfabric import eval as eval_lib
 from thinkingfabric import llm_planner
 from thinkingfabric import semantic_search as semantic_search_lib
 from thinkingfabric import swarm as swarm_lib
@@ -890,6 +891,99 @@ def bom_diff(bom_file: Path, capability_id: str, version: str | None, registry_d
     for c in diff["changed_components"]:
         console.print(f"  [yellow]~ changed[/yellow] {escape(c['bom-ref'])}: {escape(str(c['old']))} -> {escape(str(c['new']))}")
     raise SystemExit(1)
+
+
+@main.group(name="eval")
+def eval_group() -> None:
+    """Eval Suite commands — real evaluation engineering: a genuinely measured pass rate for a capability's correctness or tf ask's NL routing accuracy, instead of a self-declared quality.benchmarks number."""
+
+
+@eval_group.command(name="validate")
+@click.argument("path", type=click.Path(exists=True))
+def eval_validate(path: str) -> None:
+    """Validate an Eval Suite file against the schema."""
+    try:
+        eval_suite = eval_lib.load_and_validate(path)
+    except eval_lib.EvalSuiteError as e:
+        err_console.print(f"[red]INVALID[/red] {escape(path)}")
+        for msg in e.errors:
+            err_console.print(f"  - {escape(msg)}")
+        raise SystemExit(1)
+    console.print(
+        f"[green]VALID[/green] {escape(path)} ({escape(eval_suite['eval_id'])}@{escape(eval_suite['version'])}, "
+        f"kind={escape(eval_suite['kind'])}, {len(eval_suite['cases'])} case(s))"
+    )
+
+
+@eval_group.command(name="run")
+@click.argument("path", type=click.Path(exists=True))
+@click.option("--registry-dir", type=click.Path(path_type=Path), default=registry.DEFAULT_REGISTRY_DIR, show_default=True)
+@click.option("--registry-url", default=None, help="Evaluate against a remote tf registry-server instead of a local directory.")
+@click.option("--model", default=llm_planner.DEFAULT_MODEL, show_default=True, help="OpenRouter model id — kind: ask evals only.")
+@click.option(
+    "--update-contract",
+    "update_contract_path",
+    type=click.Path(exists=True, path_type=Path),
+    default=None,
+    help="kind: capability only — write the real measured pass rate into this Capability Contract file's quality.benchmarks.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the Eval Report as JSON.")
+def eval_run(
+    path: str, registry_dir: Path, registry_url: str | None, model: str, update_contract_path: Path | None, as_json: bool
+) -> None:
+    """Run PATH's Eval Suite for real and report a measured pass rate per case.
+    Exits 1 if any case fails, so this is usable as a CI-style check."""
+    try:
+        eval_suite = eval_lib.load_and_validate(path)
+    except eval_lib.EvalSuiteError as e:
+        err_console.print(f"[red]INVALID[/red] {escape(path)}")
+        for msg in e.errors:
+            err_console.print(f"  - {escape(msg)}")
+        raise SystemExit(1)
+
+    kind = eval_suite["kind"]
+    backend = RemoteRegistry(registry_url) if registry_url else None
+
+    if kind == "capability":
+        report = eval_lib.run_capability_eval(eval_suite, registry_dir, registry_backend=backend)
+    elif kind == "ask":
+        if update_contract_path:
+            err_console.print("[bold red]--update-contract only applies to kind: capability evals[/bold red] (kind: ask measures router accuracy, not one capability's own quality)")
+            raise SystemExit(1)
+        api_key = os.environ.get("OPENROUTER_API_KEY")
+        if not api_key:
+            err_console.print("[bold red]OPENROUTER_API_KEY is not set[/bold red] — export it in your shell first (never pass it as a CLI argument).")
+            raise SystemExit(1)
+        contracts = backend.list_all() if backend else registry.list_all(registry_dir)
+        provider = llm_planner.OpenRouterProvider(api_key, model=model)
+        report = eval_lib.run_ask_eval(eval_suite, contracts, provider)
+    else:
+        err_console.print(f"[red]unknown eval kind[/red] '{escape(kind)}'")
+        raise SystemExit(1)
+
+    if as_json:
+        console.print_json(report.to_json())
+    else:
+        table = Table(title=f"Eval Report — {report.eval_id}@{report.version} ({report.kind})")
+        table.add_column("case")
+        table.add_column("result")
+        table.add_column("detail")
+        for c in report.case_results:
+            flag = "[green]PASS[/green]" if c.passed else "[red]FAIL[/red]"
+            table.add_row(escape(c.name), flag, escape(c.detail))
+        console.print(table)
+        console.print(f"[bold]{report.passed}/{report.total} passed ({report.pass_rate * 100:.1f}%)[/bold]")
+
+    if update_contract_path:
+        updated = eval_lib.update_quality_benchmarks(update_contract_path, report)
+        update_contract_path.write_text(yaml.safe_dump(updated, sort_keys=False), encoding="utf-8")
+        console.print(
+            f"[green]updated[/green] {escape(str(update_contract_path))}'s quality.benchmarks "
+            f"with real measured score {report.pass_rate:.3f} (n={report.total})"
+        )
+
+    if report.passed < report.total:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

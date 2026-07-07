@@ -1,0 +1,36 @@
+# Worked example of a kind: ask Eval Suite: measures tf ask's real LLM
+# routing accuracy across labeled (query -> expected capability_id)
+# pairs, rather than relying on a handful of manually-run examples in
+# tests. Needs both time.convert and github.search.code published, and a
+# real OPENROUTER_API_KEY in the environment.
+#
+# Run for real:
+#   export OPENROUTER_API_KEY=sk-or-...
+#   tf eval run EXAMPLES/ask-routing.eval.yaml --model openai/gpt-oss-20b:free
+#
+# There is no single capability this measures the quality of — it measures
+# the router's own accuracy across the whole registry — so
+# --update-contract does not apply here (see eval.py's module docstring).
+#
+# Validate against: ../SPEC/eval.schema.json
+
+eval_id: ask.routing.accuracy.v1
+version: 1.0.0
+description: Real routing-accuracy checks for tf ask across labeled natural-language queries.
+kind: ask
+
+cases:
+  - name: convert_time_query_routes_to_time_convert
+    query: "convert 9am UTC to Kolkata time"
+    expect_capability_id: time.convert
+    expect_arguments:
+      source_timezone: UTC
+      target_timezone: Asia/Kolkata
+
+  - name: search_github_query_routes_to_github_search_code
+    query: "search GitHub for code that implements a binary search"
+    expect_capability_id: github.search.code
+
+  - name: unrelated_query_finds_no_match
+    query: "book me a flight to Tokyo"
+    expect_capability_id: null

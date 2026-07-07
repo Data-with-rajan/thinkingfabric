@@ -59,7 +59,7 @@ After the first push, the full 9-way matrix passed on the first attempt — nota
 
 1. Find a real, independently published MCP (or A2A) server — don't write one for this repo (`EXAMPLES/` only wraps things that already exist and are maintained elsewhere).
 2. Write the `.capability.yaml` following `SPEC/capability.schema.json`; `tf validate` it against a real launch of the server, not just against the schema — input field names in particular are worth confirming live (an earlier draft of `github-search-code.capability.yaml` had the wrong field name until this step caught it).
-3. Only declare `trust`/`quality` numbers you've actually measured (`tf benchmark`) — an invented number is worse than an absent one.
+3. Only declare `trust`/`quality` numbers you've actually measured — `tf benchmark` measures real latency; `tf eval run --update-contract` measures real correctness and writes a genuine `quality.benchmarks` score (see "Adding a new Eval Suite" below). An invented number is worse than an absent one.
 4. Add it to the table in README.md and to whichever `conftest.py` fixtures make sense.
 
 ## Adding a new Behavior Contract example
@@ -67,6 +67,10 @@ After the first push, the full 9-way matrix passed on the first attempt — nota
 Follow `EXAMPLES/research-agent.behavior.yaml`'s pattern: pick real, already-published Capability Contracts for `tools.allowed_capabilities`, and run `tf behavior validate` against a registry that actually has them published — risk-parity failures are only caught this way, not by reading the schema alone.
 
 For a delegate contract (`delegation.delegated_from`), follow `EXAMPLES/research-agent-delegate.behavior.yaml`'s pattern instead: the referenced parent file must exist in the same directory (same path-resolution rule as Swarm Contract's `agents.*.behavior_contract`), and the delegate's `tools.allowed_capabilities`/`execution.allowed_permissions` must each be a genuine subset of the parent's — `tf behavior validate` catches a widening violation the same way it catches a risk-parity one.
+
+## Adding a new Eval Suite
+
+Follow `EXAMPLES/time-convert.eval.yaml` (`kind: capability`) or `EXAMPLES/ask-routing.eval.yaml` (`kind: ask`)'s pattern: `tf eval validate` first against the schema, then `tf eval run` against a real, populated registry before trusting any case — an `expect_output_schema`/`expect_capability_id` that looks right on paper can still be wrong about the real output shape (this repo's own `time-convert.eval.yaml` had a case checking for `"+0h"` before a real run showed the actual field is `"+0.0h"`). Only wire `--update-contract` into a workflow once you've confirmed the suite's cases genuinely pass or fail for the right reasons — a passing eval suite with a wrong assertion is worse than no eval suite at all.
 
 ## License
 

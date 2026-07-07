@@ -91,6 +91,10 @@ A real, cheap alternative to proving a call's computation cryptographically (ZK-
 
 **What this is not:** it doesn't prove the computation was performed correctly, only that whoever holds the signing key attests these are the real facts of one call — same identity-vs-correctness boundary as contract signing above. Signing is opt-in per call (`--sign-receipt`), not automatic.
 
+## Eval Suite
+
+`tf eval run` introduces no new attack surface of its own — `kind: capability` executes the target capability through the exact same `runtime.execute()` path `tf run` already uses (same permission/sandboxing boundaries apply), and `kind: ask` calls `llm_planner.translate_query()` through the exact same hallucination-guard checks documented under "Natural-language capability routing" above, including the same prompt-injection surface (a malicious contract's `purpose` field feeds the router's prompt during an eval run exactly as it would during a real `tf ask` call). `--update-contract` only ever writes a computed pass rate into `quality.benchmarks` — it can't be used to execute anything beyond what the eval suite's own cases already declare.
+
 ## Security testing, specifically — asked directly, answered precisely
 
 - **Data exfiltration** — the least-privilege env-passthrough fix and the permission-enforcement gate above are real, tested mitigations. What they don't cover: network/filesystem sandboxing of a process once it's been allowed to run (no seccomp/network-namespace/filesystem-jail — resource-limit sandboxing above bounds memory/CPU, not network/filesystem access) — an explicitly-permitted process can still misuse that access.

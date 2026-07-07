@@ -1,9 +1,12 @@
 import os
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
 from thinkingfabric.cli import main
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _run(args, env=None):
@@ -636,3 +639,97 @@ def test_bom_diff_unknown_capability_fails_cleanly(tmp_path, registry_dir):
     bom_path.write_text("{}")
     result = _run(["bom", "diff", str(bom_path), "nothing.here", "--registry-dir", str(registry_dir)])
     assert result.exit_code == 1
+
+
+def test_eval_validate_success(time_convert_eval_path):
+    result = _run(["eval", "validate", str(time_convert_eval_path)])
+    assert result.exit_code == 0
+    assert "VALID" in result.output
+    assert "kind=capability" in result.output
+
+
+def test_eval_validate_failure(tmp_path):
+    bad = tmp_path / "bad.eval.yaml"
+    bad.write_text("eval_id: x.v1\nversion: 1.0.0\n")
+    result = _run(["eval", "validate", str(bad)])
+    assert result.exit_code == 1
+
+
+def test_eval_run_capability_kind_all_pass(time_convert_eval_path, populated_registry):
+    result = _run(["eval", "run", str(time_convert_eval_path), "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 0
+    assert "3/3 passed" in result.output
+
+
+def test_eval_run_capability_kind_json_output(time_convert_eval_path, populated_registry):
+    import json
+
+    result = _run(["eval", "run", str(time_convert_eval_path), "--registry-dir", str(populated_registry), "--json"])
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["passed"] == 3
+    assert payload["total"] == 3
+
+
+def test_eval_run_with_update_contract_writes_real_measured_score(tmp_path, time_convert_eval_path, populated_registry):
+    import yaml
+
+    contract_copy = tmp_path / "time-convert.capability.yaml"
+    contract_copy.write_text((REPO_ROOT / "EXAMPLES" / "time-convert.capability.yaml").read_text())
+
+    result = _run([
+        "eval", "run", str(time_convert_eval_path),
+        "--registry-dir", str(populated_registry),
+        "--update-contract", str(contract_copy),
+    ])
+    assert result.exit_code == 0
+    assert "updated" in result.output
+
+    updated = yaml.safe_load(contract_copy.read_text())
+    entry = next(b for b in updated["quality"]["benchmarks"] if b["name"] == "time.convert.correctness.v1")
+    assert entry["score"] == 1.0
+    assert entry["n"] == 3
+
+
+def test_eval_run_capability_kind_fails_when_a_case_fails(tmp_path, populated_registry):
+    import yaml
+
+    eval_suite = yaml.safe_load((REPO_ROOT / "EXAMPLES" / "time-convert.eval.yaml").read_text())
+    eval_suite["cases"] = eval_suite["cases"][:1]
+    eval_suite["cases"][0]["expect_output_schema"]["properties"]["time_difference"]["const"] = "+99.0h"
+    bad_eval = tmp_path / "bad.eval.yaml"
+    bad_eval.write_text(yaml.safe_dump(eval_suite))
+
+    result = _run(["eval", "run", str(bad_eval), "--registry-dir", str(populated_registry)])
+    assert result.exit_code == 1
+    assert "FAIL" in result.output
+
+
+def test_eval_run_ask_kind_rejects_update_contract(ask_routing_eval_path, populated_registry, tmp_path):
+    contract_copy = tmp_path / "time-convert.capability.yaml"
+    contract_copy.write_text((REPO_ROOT / "EXAMPLES" / "time-convert.capability.yaml").read_text())
+    result = _run([
+        "eval", "run", str(ask_routing_eval_path),
+        "--registry-dir", str(populated_registry),
+        "--update-contract", str(contract_copy),
+    ], env={"OPENROUTER_API_KEY": "sk-or-fake-not-actually-called"})
+    assert result.exit_code == 1
+    assert "only applies to kind: capability" in result.output
+
+
+def test_eval_run_ask_kind_fails_cleanly_without_api_key(ask_routing_eval_path, populated_registry):
+    result = _run(["eval", "run", str(ask_routing_eval_path), "--registry-dir", str(populated_registry)], env={"OPENROUTER_API_KEY": ""})
+    assert result.exit_code == 1
+    assert "OPENROUTER_API_KEY" in result.output
+
+
+@pytest.mark.llm
+@pytest.mark.skipif(not os.environ.get("OPENROUTER_API_KEY"), reason="needs a real, non-empty OPENROUTER_API_KEY")
+def test_eval_run_ask_kind_against_real_api(ask_routing_eval_path, populated_registry):
+    result = _run([
+        "eval", "run", str(ask_routing_eval_path),
+        "--registry-dir", str(populated_registry),
+        "--model", "openai/gpt-oss-20b:free",
+    ])
+    assert result.exit_code == 0
+    assert "3/3 passed" in result.output
